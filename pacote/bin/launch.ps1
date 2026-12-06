@@ -1,4 +1,4 @@
-# Starts the game with bin\larp.exe (larp v1.1.11-amd com os ajustes da equipe: branch nosso-amd), in its window, and waits for it to end. Started
+# Starts the game with bin\larp.exe (larp v1.2.0-amd com os ajustes da equipe: branch nosso-amd), in its window, and waits for it to end. Started
 # by series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand
 # on -Intro, which keeps the game's intro video.
 #
@@ -71,9 +71,10 @@ if ($opt['dstorage_workers'] -eq 'auto') {
 }
 
 # stream_budget = auto: pela VRAM da maior placa de video (a iGPU dos Ryzen 7000 fica de fora por ser
-# menor). Valores de docs\troubleshooting-and-crashes.md da v1.1.11: 16 GB ou mais = o do jogo; menos
-# de 16 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 2500, contra travar no carregamento ao entrar no mundo.
-# 2000 (o valor antigo para 8 GB) deixou o carregamento parado no prologo numa RX 7600.
+# menor). Abaixo de 10 GB (RX 6600, 7600) nao passa numero: desde a v1.2.0 o proprio larp pede um terco
+# da memoria da placa (~2500 MB em 8 GB) e acompanha o orcamento do Windows. De 10 a 15 GB (RX 6700 XT,
+# 7700 XT) = 2500, que o larp nao baixa sozinho. 16 GB ou mais = o do jogo. 2000 (o valor antigo para
+# 8 GB) deixou o carregamento parado no prologo numa RX 7600.
 $vramGB = 0
 if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
     $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
@@ -85,7 +86,7 @@ if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
         }
     } catch { }
     if ($opt['stream_budget'] -eq 'auto') {
-        $opt['stream_budget'] = if ($vramGB -eq 0 -or $vramGB -ge 16) { 'default' } else { '2500' }
+        $opt['stream_budget'] = if ($vramGB -ge 10 -and $vramGB -lt 16) { '2500' } else { 'default' }
     }
     if ($vramGB -gt 0 -and $vramGB -lt 8) {
         Write-Host "aviso: placa com $vramGB GB de VRAM, abaixo do minimo testado (8 GB); prefira series-s.cmd"

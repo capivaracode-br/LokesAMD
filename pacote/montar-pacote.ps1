@@ -1,4 +1,4 @@
-# Monta a pasta pronta para jogar a partir desta arvore de codigo (larp v1.1.11-amd, branch nosso-amd):
+# Monta a pasta pronta para jogar a partir desta arvore de codigo (larp v1.2.0-amd, branch nosso-amd):
 #   bin\larp.exe e bin\shader-replace\ da compilacao (target\release, target\shader-replace),
 #   as DLLs (SDL3, runtime do VC++, D3D12, FSR, DLSS) de um pacote larp que ja funciona,
 #   e os scripts e o options.ini desta pasta (pacote\).
@@ -55,7 +55,7 @@ if (-not (Test-Path $ini)) { Copy-Item (Join-Path $pacote 'options.ini') $ini }
 else { Write-Host "options.ini ja existia em $saidaCheia e foi mantido; o novo esta em pacote\options.ini" }
 
 $hash = (Get-FileHash $exe).Hash.Substring(0, 12).ToLowerInvariant()
-"larp.exe: larp v1.1.11-amd + ajustes da equipe (branch nosso-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
+"larp.exe: larp v1.2.0-amd + ajustes da equipe (branch nosso-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
 DLLs de: $Base
 Montado em $(Get-Date -Format 'yyyy-MM-dd HH:mm') por pacote\montar-pacote.ps1" | Set-Content -Encoding utf8 (Join-Path $saidaCheia 'BUILD.txt')
 

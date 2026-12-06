@@ -1,4 +1,4 @@
-larp v1.1.11-amd + ajustes da equipe (branch nosso-amd)
+larp v1.2.0-amd + ajustes da equipe (branch nosso-amd)
 Perfil AMD: Ryzen 5000 em diante, Radeon RX 6000 em diante (8 GB de VRAM ou mais).
 
 1. configure.cmd   uma vez: pede a pasta do jogo (a que tem game_scarlett_master.exe).
