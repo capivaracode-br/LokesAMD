@@ -1,0 +1,63 @@
+# Monta a pasta pronta para jogar a partir desta arvore de codigo (larp v1.1.11-amd, branch nosso-amd):
+#   bin\larp.exe e bin\shader-replace\ da compilacao (target\release, target\shader-replace),
+#   as DLLs (SDL3, runtime do VC++, D3D12, FSR, DLSS) de um pacote larp que ja funciona,
+#   e os scripts e o options.ini desta pasta (pacote\).
+#
+# Antes, na raiz do codigo:  cargo build --release -p larp
+# Depois:
+#   powershell -ExecutionPolicy Bypass -File pacote\montar-pacote.ps1 -Base "C:\caminho\larp-amd-otimizado-v29" -Saida "C:\caminho\Larp-AMD"
+#
+# -Base: um pacote larp completo (o bin\ dele tem SDL3.dll, D3D12\, fsr\, dlss\). Nada dele e alterado.
+# -Saida: pasta nova; se ja existir, so bin\ e os scripts sao substituidos (cache\, data\ e game-dir.txt ficam).
+param(
+    [Parameter(Mandatory)][string]$Base,
+    [Parameter(Mandatory)][string]$Saida
+)
+$ErrorActionPreference = 'Stop'
+$pacote = $PSScriptRoot
+$raiz = Split-Path -Parent $pacote
+
+$exe = Join-Path $raiz 'target\release\larp.exe'
+$shaders = Join-Path $raiz 'target\shader-replace'
+if (-not (Test-Path $exe)) { throw "sem $exe: rode antes  cargo build --release -p larp" }
+if (-not (Test-Path $shaders)) { throw "sem $shaders: a compilacao nao gerou os shaders de substituicao" }
+if ((Get-Item $exe).LastWriteTime -lt (Get-Item $shaders).LastWriteTime.AddHours(-12)) {
+    Write-Host 'aviso: larp.exe e shader-replace\ parecem de compilacoes diferentes'
+}
+
+$baseBin = Join-Path $Base 'bin'
+foreach ($item in 'SDL3.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'dlss') {
+    if (-not (Test-Path (Join-Path $baseBin $item))) { throw "sem $item em $baseBin" }
+}
+
+# A saida nao pode ficar dentro do codigo: o larp se recusa a gravar cache e logs abaixo de .larp-root.
+$saidaCheia = [IO.Path]::GetFullPath($Saida)
+if ($saidaCheia.StartsWith([IO.Path]::GetFullPath($raiz), [StringComparison]::OrdinalIgnoreCase)) {
+    throw "a saida $saidaCheia fica dentro do codigo ($raiz): escolha uma pasta fora dele"
+}
+
+$bin = Join-Path $saidaCheia 'bin'
+if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
+New-Item -ItemType Directory -Force $bin | Out-Null
+
+Copy-Item $exe $bin
+Copy-Item -Recurse $shaders (Join-Path $bin 'shader-replace')
+foreach ($item in 'SDL3.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'dlss') {
+    Copy-Item -Recurse (Join-Path $baseBin $item) $bin
+}
+Copy-Item (Join-Path $pacote 'bin\launch.ps1'), (Join-Path $pacote 'bin\configure.ps1') $bin
+foreach ($f in 'configure.cmd', 'series-x.cmd', 'series-s.cmd', 'controls.example.ini', '2b-Optional-Defender-Exclusion-RunAsAdmin.bat', 'LEIA-ME.txt') {
+    Copy-Item (Join-Path $pacote $f) $saidaCheia
+}
+# options.ini: o de uma montagem anterior fica (sao os ajustes de quem joga); senao, o desta pasta.
+$ini = Join-Path $saidaCheia 'options.ini'
+if (-not (Test-Path $ini)) { Copy-Item (Join-Path $pacote 'options.ini') $ini }
+else { Write-Host "options.ini ja existia em $saidaCheia e foi mantido; o novo esta em pacote\options.ini" }
+
+$hash = (Get-FileHash $exe).Hash.Substring(0, 12).ToLowerInvariant()
+"larp.exe: larp v1.1.11-amd + ajustes da equipe (branch nosso-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
+DLLs de: $Base
+Montado em $(Get-Date -Format 'yyyy-MM-dd HH:mm') por pacote\montar-pacote.ps1" | Set-Content -Encoding utf8 (Join-Path $saidaCheia 'BUILD.txt')
+
+Write-Host "pronto: $saidaCheia"
+Write-Host 'agora: configure.cmd (uma vez) e series-x.cmd'
