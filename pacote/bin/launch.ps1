@@ -28,6 +28,7 @@ $opt = @{
     wave_lanes = 'default'; antilag2 = 'off'; gpu_debug = 'off'; dstorage_workers = 'auto'
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
+    upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -52,6 +53,9 @@ Check 'antilag2' 'off|on' 'off or on'
 Check 'fsr_fg_version' 'default|3\.1|4\.0|[34]\.[0-9]+\.[0-9]+' 'default, 3.1, 4.0 or a version as 3.1.6'
 Check 'audio_gain' 'default|[0-4](\.[0-9]+)?' 'default or a number from 0 to 4 (as 0.7)'
 Check 'audio_convolve' 'off|on' 'off or on'
+Check 'upscaler_mode' 'auto|menu|native|ultra_quality|quality|balanced|performance|ultra_performance' 'auto, menu, native, ultra_quality, quality, balanced, performance or ultra_performance'
+Check 'frame_generation' 'auto|menu|off|2x' 'auto, menu, off or 2x'
+Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels down)'
 Check 'trainer' 'off|on' 'off or on'
 Check 'gpu_debug' 'off|on' 'off or on'
 Check 'dstorage_workers' 'default|auto|[1-9][0-9]?' 'default, auto or a number from 1 to 64'
@@ -71,12 +75,11 @@ if ($opt['dstorage_workers'] -eq 'auto') {
 }
 
 # stream_budget = auto: pela VRAM da maior placa de video (a iGPU dos Ryzen 7000 fica de fora por ser
-# menor). Abaixo de 10 GB (RX 6600, 7600) nao passa numero: desde a v1.2.0 o proprio larp pede um terco
-# da memoria da placa (~2500 MB em 8 GB) e acompanha o orcamento do Windows. De 10 a 15 GB (RX 6700 XT,
-# 7700 XT) = 2500, que o larp nao baixa sozinho. 16 GB ou mais = o do jogo. 2000 (o valor antigo para
-# 8 GB) deixou o carregamento parado no prologo numa RX 7600.
+# menor). Abaixo de 16 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 2500, o valor da documentacao do larp
+# (a v1.2.0 ja pede ~2500 sozinha abaixo de 10 GB; a v1.1.11 nao). 16 GB ou mais = o do jogo. 2000 (o
+# valor antigo para 8 GB) deixou o carregamento parado no prologo numa RX 7600.
 $vramGB = 0
-if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
+if ($true) {
     $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
     try {
         foreach ($key in Get-ChildItem $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' }) {
@@ -86,7 +89,7 @@ if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
         }
     } catch { }
     if ($opt['stream_budget'] -eq 'auto') {
-        $opt['stream_budget'] = if ($vramGB -ge 10 -and $vramGB -lt 16) { '2500' } else { 'default' }
+        $opt['stream_budget'] = if ($vramGB -gt 0 -and $vramGB -lt 16) { '2500' } else { 'default' }
     }
     if ($vramGB -gt 0 -and $vramGB -lt 8) {
         Write-Host "aviso: placa com $vramGB GB de VRAM, abaixo do minimo testado (8 GB); prefira series-s.cmd"
@@ -95,6 +98,15 @@ if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
 # kept_mips_mb = auto: teto do cache de niveis de mip guardados (LARP_KEPT_MIPS_MB). Sem teto ele cresce
 # ate o limite em placas de 8 a 12 GB (issue #889 do larp); a documentacao sugere 512 nelas.
 # 16 GB ou mais (ou VRAM nao lida): sem teto, como o padrao.
+# upscaler_mode, frame_generation e texture_detail = auto: o que cabe na VRAM. Abaixo de 10 GB (RX 6600,
+# 7600): render na metade do tamanho (performance), sem geracao de quadros, texturas 1 nivel abaixo; numa
+# RX 7600 em ultra qualidade com 2x o jogo usou 8,6 GB num orcamento de 6,9 e caiu para 4 fps.
+# De 10 a 15 GB: qualidade, o resto no menu. 16 GB ou mais: tudo no menu (F10). menu: nada fixado.
+$small = $vramGB -gt 0 -and $vramGB -lt 10
+$mid = $vramGB -ge 10 -and $vramGB -lt 16
+if ($opt['upscaler_mode'] -eq 'auto') { $opt['upscaler_mode'] = if ($small) { 'performance' } elseif ($mid) { 'quality' } else { 'menu' } }
+if ($opt['frame_generation'] -eq 'auto') { $opt['frame_generation'] = if ($small) { 'off' } else { 'menu' } }
+if ($opt['texture_detail'] -eq 'auto') { $opt['texture_detail'] = if ($small) { '1' } else { 'menu' } }
 if ($opt['kept_mips_mb'] -eq 'auto') {
     $opt['kept_mips_mb'] = if ($vramGB -gt 0 -and $vramGB -lt 16) { '512' } else { 'default' }
 }
@@ -110,6 +122,10 @@ if ($opt['wave_lanes'] -ne 'default') { $env:LARP_HOST_MAX_WAVE = $opt['wave_lan
 if ($opt['kept_mips_mb'] -ne 'default') { $env:LARP_KEPT_MIPS_MB = $opt['kept_mips_mb'] }
 if ($opt['resolution'] -ne 'default') { $env:LARP_RESOLUTION = $opt['resolution'] }
 if ($opt['antilag2'] -eq 'on') { $env:LARP_ANTILAG2 = '1' }
+$scale = @{ native = '1'; ultra_quality = '0.77'; quality = '0.6667'; balanced = '0.58'; performance = '0.5'; ultra_performance = '0.3334' }
+if ($opt['upscaler_mode'] -ne 'menu') { $env:LARP_UPSCALER_SCALE = $scale[$opt['upscaler_mode']] }
+if ($opt['frame_generation'] -ne 'menu') { $env:LARP_FRAME_GENERATION = $opt['frame_generation'] }
+if ($opt['texture_detail'] -ne 'menu') { $env:LARP_TEXTURE_DETAIL = if ($opt['texture_detail'] -eq 'full') { '0' } else { $opt['texture_detail'] } }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_convolve'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
@@ -145,6 +161,7 @@ if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 if ($vramGB -gt 0) { Write-Host "VRAM: $vramGB GB, mips guardados: $($opt['kept_mips_mb']) MB" }
+Write-Host "imagem: upscaler $($opt['upscaler_mode']), geracao de quadros $($opt['frame_generation']), texturas $($opt['texture_detail']) (menu = o que estiver no F10)"
 Write-Host "dstorage: $($opt['dstorage_workers']) threads, staging $($opt['dstorage_staging_mb']) MB"
 Write-Host "log:  $log"
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
