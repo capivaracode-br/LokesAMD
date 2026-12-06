@@ -19,8 +19,8 @@ $raiz = Split-Path -Parent $pacote
 
 $exe = Join-Path $raiz 'target\release\larp.exe'
 $shaders = Join-Path $raiz 'target\shader-replace'
-if (-not (Test-Path $exe)) { throw "sem $exe: rode antes  cargo build --release -p larp" }
-if (-not (Test-Path $shaders)) { throw "sem $shaders: a compilacao nao gerou os shaders de substituicao" }
+if (-not (Test-Path $exe)) { throw "sem ${exe}: rode antes  cargo build --release -p larp" }
+if (-not (Test-Path $shaders)) { throw "sem ${shaders}: a compilacao nao gerou os shaders de substituicao" }
 if ((Get-Item $exe).LastWriteTime -lt (Get-Item $shaders).LastWriteTime.AddHours(-12)) {
     Write-Host 'aviso: larp.exe e shader-replace\ parecem de compilacoes diferentes'
 }
