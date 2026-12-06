@@ -131,6 +131,9 @@ if ($opt['log_memoria'] -eq 'on') {
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 $log = Join-Path $logs 'play.log'
+# O log da partida anterior fica como play-anterior.log (e um .err que nao foi juntado, como play-anterior.err).
+if (Test-Path $log) { Move-Item -LiteralPath $log (Join-Path $logs 'play-anterior.log') -Force }
+if (Test-Path "$log.err") { Move-Item -LiteralPath "$log.err" (Join-Path $logs 'play-anterior.err') -Force }
 Set-Location $here
 $args_ = @('run', "`"$title`"", '--execute')
 if ($SeriesS) { $args_ += @('--console', 'series-s') }
