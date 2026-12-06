@@ -71,8 +71,9 @@ if ($opt['dstorage_workers'] -eq 'auto') {
 }
 
 # stream_budget = auto: pela VRAM da maior placa de video (a iGPU dos Ryzen 7000 fica de fora por ser
-# menor). Valores de docs\troubleshooting-and-crashes.md: 16 GB ou mais = o do jogo; mais de 8 GB
-# (RX 6700 XT, 6750 XT, 7700 XT) = 2500; 8 GB ou menos (RX 6600, 6650 XT, 7600) = 2000.
+# menor). Valores de docs\troubleshooting-and-crashes.md da v1.1.11: 16 GB ou mais = o do jogo; menos
+# de 16 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 2500, contra travar no carregamento ao entrar no mundo.
+# 2000 (o valor antigo para 8 GB) deixou o carregamento parado no prologo numa RX 7600.
 $vramGB = 0
 if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
     $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
@@ -84,7 +85,7 @@ if ($opt['stream_budget'] -eq 'auto' -or $opt['kept_mips_mb'] -eq 'auto') {
         }
     } catch { }
     if ($opt['stream_budget'] -eq 'auto') {
-        $opt['stream_budget'] = if ($vramGB -eq 0 -or $vramGB -ge 16) { 'default' } elseif ($vramGB -gt 8) { '2500' } else { '2000' }
+        $opt['stream_budget'] = if ($vramGB -eq 0 -or $vramGB -ge 16) { 'default' } else { '2500' }
     }
     if ($vramGB -gt 0 -and $vramGB -lt 8) {
         Write-Host "aviso: placa com $vramGB GB de VRAM, abaixo do minimo testado (8 GB); prefira series-s.cmd"
