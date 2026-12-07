@@ -1,4 +1,4 @@
-# Starts the game with bin\larp.exe (larp v1.2.0-amd com os ajustes da equipe: branch nosso-amd), in its window, and waits for it to end. Started
+# Starts the game with bin\larp.exe (larp v1.2.4-amd com os ajustes da equipe: branch nosso-amd), in its window, and waits for it to end. Started
 # by series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand
 # on -Intro, which keeps the game's intro video.
 #

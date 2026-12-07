@@ -1,4 +1,4 @@
-larp v1.2.0-amd + ajustes da equipe (branch nosso-amd)
+larp v1.2.4-amd + ajustes da equipe (branch nosso-amd)
 Perfil AMD: Ryzen 5000 em diante, Radeon RX 6000 em diante (8 GB de VRAM ou mais).
 
 1. configure.cmd   uma vez: pede a pasta do jogo (a que tem game_scarlett_master.exe).
@@ -14,6 +14,8 @@ options.ini        lido a cada partida; cada linha explica a sua. Ja vem no perf
                    - log_memoria = on: o uso de VRAM por parte, em logs\play.log
                    Na abertura, a janela mostra o que o auto escolheu (VRAM, mips, dstorage).
 
+update-from-old-folder.cmd   numa pasta nova: traz de uma pasta larp antiga os saves (data\),
+                   o cache, o game-dir.txt, o controls.ini e o options.ini (se ainda servir).
 controls.example.ini   copie como controls.ini para mudar as teclas de mouse e teclado.
 2b-Optional-Defender-Exclusion-RunAsAdmin.bat   opcional: tira o cache de pipelines da varredura do
                    Windows Defender (primeira partida um pouco mais rapida). Clique direito > Executar
