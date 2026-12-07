@@ -29,6 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -56,6 +57,9 @@ Check 'audio_convolve' 'off|on' 'off or on'
 Check 'upscaler_mode' 'auto|menu|native|ultra_quality|quality|balanced|performance|ultra_performance' 'auto, menu, native, ultra_quality, quality, balanced, performance or ultra_performance'
 Check 'frame_generation' 'auto|menu|off|2x' 'auto, menu, off or 2x'
 Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels down)'
+Check 'coherent_views' 'off|on|default' 'off, on or default'
+Check 'alias_reuse' 'off|on' 'off or on'
+Check 'stream_loan' 'off|on' 'off or on'
 Check 'trainer' 'off|on' 'off or on'
 Check 'gpu_debug' 'off|on' 'off or on'
 Check 'dstorage_workers' 'default|auto|[1-9][0-9]?' 'default, auto or a number from 1 to 64'
@@ -126,6 +130,13 @@ $scale = @{ native = '1'; ultra_quality = '0.77'; quality = '0.6667'; balanced =
 if ($opt['upscaler_mode'] -ne 'menu') { $env:LARP_UPSCALER_SCALE = $scale[$opt['upscaler_mode']] }
 if ($opt['frame_generation'] -ne 'menu') { $env:LARP_FRAME_GENERATION = $opt['frame_generation'] }
 if ($opt['texture_detail'] -ne 'menu') { $env:LARP_TEXTURE_DETAIL = if ($opt['texture_detail'] -eq 'full') { '0' } else { $opt['texture_detail'] } }
+# coherent_views: off (o padrao deste pacote) traduz sem as views coerentes que a v1.2.4 liga em AMD;
+# com elas o compilador da AMD leva muito mais em cada pipeline (Clancy mediu ~150 por minuto numa RX 7800 XT
+# contra o conjunto inteiro em ~5 min). on: corrige bocas de NPC deformadas em RDNA (#1119). Muda o cache.
+if ($opt['coherent_views'] -eq 'off') { $env:LARP_COHERENT_VIEWS = '0' }
+elseif ($opt['coherent_views'] -eq 'on') { $env:LARP_COHERENT_VIEWS = '1' }
+if ($opt['alias_reuse'] -eq 'off') { $env:LARP_ALIAS_REUSE = '0' }
+if ($opt['stream_loan'] -eq 'off') { $env:LARP_STREAM_LOAN = '0' }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_convolve'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
