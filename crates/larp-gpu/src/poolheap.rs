@@ -109,6 +109,11 @@ struct State {
     /// Reservations (with their placement) no heap could be made for: not
     /// tried again.
     refused: Vec<(usize, usize, u64)>,
+    /// The heaps of layouts the title let go, newest last, at most
+    /// [`SPARES`], for the next layout to be laid out in ([`reuse`]).
+    spares: Vec<ID3D12Heap>,
+    /// The placement the card was last waited for before a spare was taken.
+    settled: u64,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for State {}
@@ -132,11 +137,62 @@ const UNLIKE: usize = 4;
 const BUSY: usize = 5;
 const NO_HEAP: usize = 6;
 const REFUSED: usize = 7;
-const COUNTS: usize = 8;
+/// Heaps of let-go layouts laid out in again, and the waits for the card
+/// before one was ([`reuse`]).
+const REUSED: usize = 8;
+const SETTLED: usize = 9;
+const COUNTS: usize = 10;
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 /// Of the layout made last: members, the bytes of a host copy each, the
 /// heaps' bytes.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// A layout is laid out in a heap of a layout the title let go, where one
+/// is large enough, instead of a heap made anew; `LARP_ALIAS_REUSE=0`
+/// makes every layout's heaps anew, as before.
+///
+/// The title frees its pool's reservation at a frame reset (an upscaler
+/// mode, a graphics option) and creates every object of the next before it
+/// uses any; its old objects end then. The host copies of the old ones are
+/// let go only once the lists and views that hold them are (30 to 60 s),
+/// and any one of them holds the whole heap, so the old pool's heap and the
+/// new one were on the card together: native, quality, native went 1.1,
+/// 1.9, 3.1 GB and past the budget. Laid out in the old heap, the new pool
+/// takes no memory more: the old objects are the title's no more, and the
+/// card is waited for once before a spare is taken, so nothing in flight
+/// still reads them. Measured in the Clancy fork (reuse1): four mode
+/// changes held the pool at 1.1 GB and the frame came back to 22-26 fps
+/// after each, where without it native came back at 4 fps. The memory
+/// holds what the old pool left there; the title clears or writes its
+/// targets before it reads them, as its pool shares memory on the console
+/// too. (From ka1qux/clancy-larp 29a40ee and 96b9617, GPL-3.0-or-later.)
+fn reuse() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let on = std::env::var("LARP_ALIAS_REUSE").as_deref().map(str::trim) != Ok("0");
+        if !on {
+            tracing::info!("alias pool: every layout's heaps made anew (LARP_ALIAS_REUSE=0)");
+        }
+        on
+    });
+    *ON
+}
+
+/// The most heaps of let-go layouts kept for [`reuse`]: the last few
+/// placements (a mode and back finds the heap of the size it needs).
+const SPARES: usize = 3;
+
+/// The best spare for a heap of `desc`: of its flags, alignment at least
+/// its, the least size at least its.
+fn best_spare(spares: &[(u64, u64, D3D12_HEAP_FLAGS)], desc: &D3D12_HEAP_DESC) -> Option<usize> {
+    spares
+        .iter()
+        .enumerate()
+        .filter(|(_, (size, alignment, flags))| {
+            *flags == desc.Flags && *alignment >= desc.Alignment && *size >= desc.SizeInBytes
+        })
+        .min_by_key(|(_, (size, ..))| *size)
+        .map(|(i, _)| i)
+}
 
 /// The title made `object`, of host description `desc`, at `[address,
 /// end)` (a buffer's: its bytes on 64 KiB): a member, if the address is in
@@ -231,19 +287,42 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
         return None;
     }
     let placement = crate::regions::pool_placements();
+    // A layout to be made in a spare heap: the card is waited for first,
+    // once a placement, with no lock of the pool's held.
+    if reuse() {
+        let wait = state().as_ref().is_some_and(|s| {
+            s.settled != placement
+                && !s.layouts.iter().any(|l| l.range == range && l.placement == placement)
+                && (!s.spares.is_empty() || !s.layouts.is_empty())
+        });
+        if wait {
+            crate::host::settle_now(crate::host::WHY_SYNC);
+            if let Some(s) = state().as_mut() {
+                s.settled = placement;
+            }
+            COUNT[SETTLED].fetch_add(1, Relaxed);
+        }
+    }
     let mut g = state();
     let s = g.as_mut()?;
     if !s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
         // The layouts of placements before this one go, and of reservations
         // the title freed: their heaps stay with what is still placed in
-        // them.
+        // them (and, with [`reuse`], as spares).
         let live = crate::regions::pool_ranges();
-        s.layouts.retain(|l| l.placement == placement && live.contains(&l.range));
+        let (keep, gone): (Vec<Layout>, Vec<Layout>) =
+            std::mem::take(&mut s.layouts).into_iter().partition(|l| l.placement == placement && live.contains(&l.range));
+        s.layouts = keep;
+        if reuse() {
+            s.spares.extend(gone.into_iter().flat_map(|l| l.heaps));
+            let extra = s.spares.len().saturating_sub(SPARES);
+            s.spares.drain(..extra);
+        }
         s.refused.retain(|r| r.2 == placement && live.contains(&(r.0, r.1)));
         if s.refused.contains(&(range.0, range.1, placement)) {
             return None;
         }
-        match lay_out(&s.members, range, placement) {
+        match lay_out(&s.members, range, placement, &mut s.spares) {
             Ok(layout) => s.layouts.push(layout),
             Err(Why::Busy) => {
                 COUNT[BUSY].fetch_add(1, Relaxed);
@@ -287,7 +366,12 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
-fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: u64) -> Result<Layout, Why> {
+fn lay_out(
+    members: &BTreeMap<usize, Member>,
+    range: (usize, usize),
+    placement: u64,
+    spares: &mut Vec<ID3D12Heap>,
+) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
     // (The pages come in address order.)
@@ -393,6 +477,24 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             Alignment: alignment,
             Flags: flags[n],
         };
+        // A spare heap of a let-go layout large enough ([`reuse`]): no
+        // memory more, and counted already.
+        let of_spares: Vec<(u64, u64, D3D12_HEAP_FLAGS)> = spares
+            .iter()
+            .map(|h| {
+                // SAFETY: a plain query of a live heap.
+                let d = unsafe { h.GetDesc() };
+                (d.SizeInBytes, d.Alignment, d.Flags)
+            })
+            .collect();
+        if let Some(i) = best_spare(&of_spares, &desc) {
+            let heap = spares.remove(i);
+            COUNT[REUSED].fetch_add(1, Relaxed);
+            crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n} (a let-go layout's)", range.0, range.1 - range.0));
+            held += of_spares[i].0;
+            heaps.push(heap);
+            continue;
+        }
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
         let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
@@ -487,4 +589,31 @@ pub(crate) fn report() {
         c[BUSY],
         c[NO_HEAP],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_least_spare_of_the_flags_alignment_and_size_is_taken() {
+        let rt = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
+        let any = D3D12_HEAP_FLAG_NONE;
+        let spares = [(1128 << 20, 64 << 10, any), (820 << 20, 64 << 10, any), (2000 << 20, 64 << 10, rt)];
+        let want = |size: u64, alignment: u64, flags| D3D12_HEAP_DESC {
+            SizeInBytes: size,
+            Alignment: alignment,
+            Flags: flags,
+            ..Default::default()
+        };
+        // Quality after native: the smaller one that fits.
+        assert_eq!(best_spare(&spares, &want(800 << 20, 64 << 10, any)), Some(1));
+        // Native after quality: only the native-sized one.
+        assert_eq!(best_spare(&spares, &want(1100 << 20, 64 << 10, any)), Some(0));
+        // Larger than any of its flags, or a larger alignment: none.
+        assert_eq!(best_spare(&spares, &want(1200 << 20, 64 << 10, any)), None);
+        assert_eq!(best_spare(&spares, &want(100 << 20, 4 << 20, any)), None);
+        // Another kind's flags: only its own.
+        assert_eq!(best_spare(&spares, &want(100 << 20, 64 << 10, rt)), Some(2));
+    }
 }
