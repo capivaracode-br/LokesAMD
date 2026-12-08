@@ -194,11 +194,13 @@ static CEILING_LOOK: AtomicU64 = AtomicU64::new(0);
 /// Loans made since the start ([`Locked::lend`]).
 static LOANS: AtomicU64 = AtomicU64::new(0);
 /// What was said in the streaming pause held now ([`SAID_LENT`],
-/// [`SAID_HELD`], [`SAID_BLIND`]), each once a pause; cleared as it ends.
+/// [`SAID_HELD`], [`SAID_BLIND`], [`SAID_PAUSE`]), each once a pause; cleared as it ends.
 static PAUSE_SAID: AtomicU8 = AtomicU8::new(0);
 const SAID_LENT: u8 = 1;
 const SAID_HELD: u8 = 2;
 const SAID_BLIND: u8 = 4;
+/// The pause's start, with its ceiling.
+const SAID_PAUSE: u8 = 8;
 /// Whether a storage read the layer serves, not finished, writes `[at, at +
 /// len)` (`larp_hle` dstorage `destination_in_flight`).
 static IN_FLIGHT: OnceLock<fn(usize, usize) -> bool> = OnceLock::new();
@@ -492,6 +494,7 @@ impl Locked {
                 budget_mb = mb(self.budget()),
                 own_mb = mb(OWN.load(Relaxed)),
                 card_room_mb = mb(room),
+                past_room = loan_past_room(),
                 "streamed memory: the title holds the game for the streaming around a point and its pool is full at \
                  {} MB: hand-outs past the budget are lent in this pause up to {} MB, its use and the card's room \
                  (so that it does not take the pool for deadlocked)",
@@ -521,7 +524,7 @@ impl Locked {
             return ceiling;
         }
         let used = self.used();
-        let fresh = loan_ceiling(used, OWN.load(Relaxed), Some(room));
+        let fresh = pause_ceiling_for(used, OWN.load(Relaxed), Some(room), loan_past_room());
         let ceiling = if ceiling == 0 { fresh } else { ceiling.min(fresh).max(used) };
         CEILING.store(ceiling, Relaxed);
         CEILING_LOOK.store(look, Relaxed);
@@ -596,11 +599,24 @@ impl Locked {
             return Pause::Off;
         }
         let (look, room) = crate::cardmem::room();
-        let Some(room) = room else {
-            return Pause::Blind;
+        // With no figures of the card: blind, unless lent past the card's room anyway.
+        let room = match room {
+            Some(room) => room,
+            None if loan_past_room() => 0,
+            None => return Pause::Blind,
         };
         let ceiling = self.pause_ceiling(look, room);
         let used = self.used();
+        if PAUSE_SAID.fetch_or(SAID_PAUSE, Relaxed) & SAID_PAUSE == 0 {
+            tracing::info!(
+                used_mb = mb(used),
+                budget_mb = mb(budget),
+                ceiling_mb = mb(ceiling),
+                card_room_mb = mb(room),
+                past_room = loan_past_room(),
+                "streamed memory: the title holds the game for the streaming around a point"
+            );
+        }
         // In 64 KiB, as every budget: the ceiling down to one, the use up.
         let held = (ceiling & !0xFFFF).max(used.saturating_add(0xFFFF) & !0xFFFF);
         if budget > held {
@@ -662,6 +678,17 @@ fn loan(used: u64, asked: u64, budget: u64, ceiling: u64) -> Option<u64> {
 fn loan_ceiling(used: u64, own: u64, room: Option<u64>) -> u64 {
     let Some(room) = room else { return used };
     (own.min(used.saturating_add(room)) & !0xFFFF).max(used)
+}
+
+/// The ceiling of a streaming pause at a look at the card ([`loan_ceiling`]);
+/// with `past_room` ([`loan_past_room`]) the title's `own` budget whatever
+/// the card's room: the title is held until its streaming is done, and a
+/// pool kept under its use and the card's room leaves it held until its own
+/// deadlock check ends the game. Past the room the system moves other card
+/// memory out (a slower frame), which is what the game would have had.
+fn pause_ceiling_for(used: u64, own: u64, room: Option<u64>, past_room: bool) -> u64 {
+    let by_room = loan_ceiling(used, own, room);
+    if past_room { by_room.max(own & !0xFFFF) } else { by_room }
 }
 
 /// The budget once the streaming pause is over, with `used` in use: down
@@ -1616,10 +1643,56 @@ fn stream_loan_on() -> bool {
     })
 }
 
+/// Whether a streaming pause lends past the card's room, up to the title's
+/// own budget (`LARP_STREAM_LOAN_PAST_ROOM`, on unless `0` or `off`).
+/// Players' logs (RX 9060 XT 8 GB on the Clancy fork; an RX 7600 here): the
+/// card full, the pause's ceiling was the pool's use (card_room_mb=0), the
+/// budget stood under it, no loan was made, and loading ended in the title's
+/// deadlock check (0x80000003 at +0x2279daa). Off in tests unless a test
+/// turns it on. From ka1qux/clancy-larp cb4f26e (GPL-3.0-or-later).
+fn loan_past_room() -> bool {
+    #[cfg(test)]
+    {
+        tests::PAST_ROOM.get()
+    }
+    #[cfg(not(test))]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let off = std::env::var("LARP_STREAM_LOAN_PAST_ROOM").ok().is_some_and(|v| {
+                let v = v.trim();
+                v == "0" || v.eq_ignore_ascii_case("off")
+            });
+            !off
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    thread_local! {
+        /// [`loan_past_room`] for this test thread.
+        pub(super) static PAST_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn past_the_room_a_pause_may_reach_the_titles_own_budget() {
+        let mb = |n: u64| n << 20;
+        // The players' log: 2377 MB in use, no room on the card, 3977 MB the title's own.
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), Some(0), false), mb(2377));
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), Some(0), true), mb(3977));
+        // Room enough: the same either way.
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), Some(mb(4000)), true), mb(3977));
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), Some(mb(500)), false), mb(2877));
+        // No figures of the card: the use alone, or the title's own past the room.
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), None, false), mb(2377));
+        assert_eq!(pause_ceiling_for(mb(2377), mb(3977), None, true), mb(3977));
+        // Never under the use.
+        assert_eq!(pause_ceiling_for(mb(4100), mb(3977), Some(0), true), mb(4100));
+    }
 
     #[test]
     fn auto_stream_budget_only_lowers_small_cards_without_an_asked_budget() {
