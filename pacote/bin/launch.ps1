@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -60,6 +60,7 @@ Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels do
 Check 'coherent_views' 'off|on|default' 'off, on or default'
 Check 'alias_reuse' 'off|on' 'off or on'
 Check 'stream_loan' 'off|on' 'off or on'
+Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
 Check 'trainer' 'off|on' 'off or on'
 Check 'gpu_debug' 'off|on' 'off or on'
 Check 'dstorage_workers' 'default|auto|[1-9][0-9]?' 'default, auto or a number from 1 to 64'
@@ -111,6 +112,7 @@ $mid = $vramGB -ge 10 -and $vramGB -lt 16
 if ($opt['upscaler_mode'] -eq 'auto') { $opt['upscaler_mode'] = if ($small) { 'performance' } elseif ($mid) { 'quality' } else { 'menu' } }
 if ($opt['frame_generation'] -eq 'auto') { $opt['frame_generation'] = if ($small) { 'off' } else { 'menu' } }
 if ($opt['texture_detail'] -eq 'auto') { $opt['texture_detail'] = if ($small) { '1' } else { 'menu' } }
+if ($opt['perfil_grafico'] -eq 'auto') { $opt['perfil_grafico'] = if ($small) { 'leve' } else { 'menu' } }
 if ($opt['kept_mips_mb'] -eq 'auto') {
     $opt['kept_mips_mb'] = if ($vramGB -gt 0 -and $vramGB -lt 16) { '512' } else { 'default' }
 }
@@ -157,6 +159,34 @@ if ($opt['log_memoria'] -eq 'on') {
     $env:LARP_LOG = 'info,larp_gpu::hostmem=debug,larp_gpu::cardmem=debug,larp_gpu::poolheap=debug,larp_gpu::texheap=debug,larp_gpu::mips=debug'
 }
 
+# perfil_grafico = leve: opcoes graficas do proprio jogo (as da pagina "Nao testadas" do F10) que mais
+# pesam numa placa de 8 GB, gravadas no settings.ini do jogo antes de abrir; o resto fica como esta.
+# Numa RX 7600 (Series S, upscaler a 0.5, texturas 1 abaixo) o jogo usou 7,9 GB num orcamento de 7,1
+# e a placa ficou 97% ocupada a 8-17 fps; sombras com ray tracing, volumetricos e reflexos sao os mais
+# pesados na GPU, e as texturas de pessoas e veiculos na VRAM. menu: nada gravado (o F10 decide).
+$leve = [ordered]@{
+    rt_directional_shadows = 'low'; rt_local_shadows = 'low'; rt_dynamic_shadows = 'off'; rt_lod_light_shadows = 'off'
+    bvh_quality = 'low'; volumetrics_quality = 'low'; volumetrics_lighting_quality = 'low'
+    reflection_quality = 'low'; mirror_quality = 'low'; shadow_soft_shadows = 'low'; local_shadow_quality = 'medium'
+    global_illumination_quality = 'medium'; subsurface_scatter_quality = 'medium'; deepsurface_quality = 'medium'
+    people_texture_limit = 'medium'; people_props_texture_limit = 'medium'; vehicle_texture_limit = 'medium'
+    hair_gpu_memory_budget = 'medium'
+}
+if ($opt['perfil_grafico'] -eq 'leve') {
+    $sdir = Join-Path $here 'data\7952987A'
+    New-Item -ItemType Directory -Force $sdir | Out-Null
+    $sfile = Join-Path $sdir 'settings.ini'
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if (Test-Path $sfile) { foreach ($l in [IO.File]::ReadAllLines($sfile)) { $lines.Add($l) } }
+    foreach ($k in $leve.Keys) {
+        $i = -1
+        for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -match "^\s*$k\s*=") { $i = $n } }
+        $line = "$k = $($leve[$k])"
+        if ($i -ge 0) { $lines[$i] = $line } else { $lines.Add($line) }
+    }
+    [IO.File]::WriteAllLines($sfile, $lines, [Text.UTF8Encoding]::new($false))
+}
+
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 $log = Join-Path $logs 'play.log'
@@ -172,6 +202,7 @@ if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 if ($vramGB -gt 0) { Write-Host "VRAM: $vramGB GB, mips guardados: $($opt['kept_mips_mb']) MB" }
+Write-Host "perfil grafico: $($opt['perfil_grafico'])"
 Write-Host "imagem: upscaler $($opt['upscaler_mode']), geracao de quadros $($opt['frame_generation']), texturas $($opt['texture_detail']) (menu = o que estiver no F10)"
 Write-Host "dstorage: $($opt['dstorage_workers']) threads, staging $($opt['dstorage_staging_mb']) MB"
 Write-Host "log:  $log"
