@@ -364,6 +364,35 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
     }
 }
 
+/// Whether `format` is one of the formats whose members have memory of their own
+/// (`LARP_ALIAS_OWN`, DXGI format numbers by commas or spaces; else R11G11B10, 26).
+///
+/// That is the colour copy of the scene the water reads in the next frame. Shared with
+/// another member it took that one's texels at its edge: dots along waterlines, on cards
+/// where the PC's texel layout is not the console's. Its own memory costs the copy's size
+/// (~20 MB at 1440p). From clancy-larp adae0ed (ka1qux).
+fn own_format(format: i32) -> bool {
+    static NAMED: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+    NAMED.get_or_init(|| formats_named(std::env::var("LARP_ALIAS_OWN").ok().as_deref(), &[26])).contains(&format)
+}
+
+/// DXGI format numbers by commas or spaces (empty, or no number: none); `default` when the
+/// variable is not set.
+fn formats_named(var: Option<&str>, default: &[i32]) -> Vec<i32> {
+    match var {
+        None => default.to_vec(),
+        Some(v) => v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|w| w.trim().parse::<i32>().ok()).collect(),
+    }
+}
+
+#[test]
+fn the_water_copy_has_its_own_memory_by_default_and_the_variable_wins() {
+    assert_eq!(formats_named(None, &[26]), vec![26]);
+    assert_eq!(formats_named(Some(""), &[26]), Vec::<i32>::new());
+    assert_eq!(formats_named(Some("26, 10 24"), &[26]), vec![26, 10, 24]);
+    assert_eq!(formats_named(Some("none"), &[26]), Vec::<i32>::new());
+}
+
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
 fn lay_out(
@@ -433,6 +462,15 @@ fn lay_out(
         for &i in there {
             for &j in there {
                 shares[i][j] = i != j;
+            }
+        }
+    }
+    // `LARP_ALIAS_OWN`: a member of a format named there shares memory with no other.
+    for i in 0..ones.len() {
+        if own_format(ones[i].desc.Format.0) {
+            for j in 0..ones.len() {
+                shares[i][j] = false;
+                shares[j][i] = false;
             }
         }
     }
