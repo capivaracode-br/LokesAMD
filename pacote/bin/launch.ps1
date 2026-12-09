@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -60,6 +60,7 @@ Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels do
 Check 'coherent_views' 'off|on|default' 'off, on or default'
 Check 'alias_reuse' 'off|on' 'off or on'
 Check 'stream_loan' 'off|on' 'off or on'
+Check 'audio_thread' 'off|on' 'off or on'
 Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
 Check 'trainer' 'off|on' 'off or on'
 Check 'gpu_debug' 'off|on' 'off or on'
@@ -139,6 +140,7 @@ if ($opt['coherent_views'] -eq 'off') { $env:LARP_COHERENT_VIEWS = '0' }
 elseif ($opt['coherent_views'] -eq 'on') { $env:LARP_COHERENT_VIEWS = '1' }
 if ($opt['alias_reuse'] -eq 'off') { $env:LARP_ALIAS_REUSE = '0' }
 if ($opt['stream_loan'] -eq 'off') { $env:LARP_STREAM_LOAN = '0' }
+if ($opt['audio_thread'] -eq 'on') { $env:LARP_AUDIO_DECODE_THREAD = '1' }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_convolve'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }

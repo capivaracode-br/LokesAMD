@@ -1,0 +1,6 @@
+Third-party code in this tree
+
+- port-gellhorn (https://github.com/luannzin/port-gellhorn), by luannzin,
+  GPL-3.0: Opus decoding and rate conversion on threads of their own
+  (LARP_AUDIO_DECODE_THREAD, crates/larp-hle/src/modules/apu.rs), by way of
+  clancy-larp (ka1qux) ea1ede3.
