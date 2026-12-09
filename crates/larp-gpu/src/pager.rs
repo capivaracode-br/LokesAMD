@@ -768,7 +768,7 @@ fn governor_floor(lowered: u64) -> u64 {
     (lowered / 100 * 70) & !0xFFFF
 }
 
-/// Whether the stream budget's governor runs (`LARP_STREAM_GOVERNOR`, on unless `0` or `off`;
+/// Whether the stream budget's governor runs (`LARP_STREAM_GOVERNOR=1`, off by default;
 /// never in tests, whose settles go by the lowered budget).
 fn governor_on() -> bool {
     #[cfg(test)]
@@ -779,14 +779,17 @@ fn governor_on() -> bool {
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let off = std::env::var("LARP_STREAM_GOVERNOR").ok().is_some_and(|v| {
+            // Off unless asked for: on an RX 7600 (09/12) the lowered budget made the title
+            // stream the same textures again and again (refusals from 10 to 180 million a
+            // minute) and the frame rate fell from ~21 to ~17.
+            let off = !std::env::var("LARP_STREAM_GOVERNOR").ok().is_some_and(|v| {
                 let v = v.trim();
-                v == "0" || v.eq_ignore_ascii_case("off")
+                v == "1" || v.eq_ignore_ascii_case("on")
             });
             if !off {
                 tracing::info!(
                     "streamed memory: a governor holds the pool's budget under the card's target, down to 70% of \
-                     the one asked for (LARP_STREAM_GOVERNOR=0: off)"
+                     the one asked for (LARP_STREAM_GOVERNOR=1)"
                 );
             }
             !off

@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = '14'; vram_governor = 'on'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = '14'; vram_governor = 'off'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -144,7 +144,7 @@ if ($opt['alias_reuse'] -eq 'off') { $env:LARP_ALIAS_REUSE = '0' }
 if ($opt['stream_loan'] -eq 'off') { $env:LARP_STREAM_LOAN = '0' }
 if ($opt['audio_thread'] -eq 'on') { $env:LARP_AUDIO_DECODE_THREAD = '1' }
 if ($opt['frame_generation_min'] -ne 'off') { $env:LARP_FG_AUTO_MIN = $opt['frame_generation_min'] }
-if ($opt['vram_governor'] -eq 'off') { $env:LARP_STREAM_GOVERNOR = '0' }
+if ($opt['vram_governor'] -eq 'on') { $env:LARP_STREAM_GOVERNOR = '1' }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_convolve'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
