@@ -180,16 +180,6 @@ fn read_room(word: &AtomicU64) -> (u64, Option<u64>) {
     (w >> 32, (units != NO_FIGURES).then(|| u64::from(units) * ROOM_UNIT))
 }
 
-/// The card's memory in use past the target at the last look, in bytes (0: under it, or no
-/// figures): for the stream budget's governor (`crate::pager`), which runs under a lock of the
-/// title's and must not take a look itself.
-static OVER: AtomicU64 = AtomicU64::new(0);
-
-/// [`OVER`]: what the last look found in use past the target.
-pub(crate) fn over() -> u64 {
-    OVER.load(Relaxed)
-}
-
 /// The card's room under the target as of the last look ([`ROOM_LOOK`]),
 /// `None` where the system reports no figures, with the count of looks it
 /// is from: without a look, for a caller under a lock of the title's, which
@@ -229,7 +219,6 @@ fn look() -> (Option<Figures>, u64) {
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     publish_room(&ROOM_LOOK, l.figures.map(|f| f.target().saturating_sub(f.used)));
-    OVER.store(l.figures.map_or(0, |f| f.used.saturating_sub(f.target())), Relaxed);
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
