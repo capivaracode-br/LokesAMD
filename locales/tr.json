@@ -474,6 +474,7 @@
         "status.ditto_version_answers": "{0} yanıt veriyor.",
         "status.dlss_answers": "DLSS etkin.",
         "status.exposure_active": "Etkin: {0} EV ({1}x doğrusal parlaklık).",
+        "status.fg_auto_aside": "Duraklatıldı: oyun saniyede {0} karenin altında (üstüne {1} çıkınca döner).",
         "status.fg_ditto_active": "DittoSR her kare için {0} kare üretiyor ({1}x).",
         "status.fg_dlss_active": "DLSS her kare için {0} kare üretiyor ({1}x).",
         "status.fg_fsr_active": "FSR her kare için {0} kare üretiyor ({1}x), {2} ile.",

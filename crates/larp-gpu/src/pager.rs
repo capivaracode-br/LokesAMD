@@ -193,6 +193,16 @@ static CEILING: AtomicU64 = AtomicU64::new(0);
 static CEILING_LOOK: AtomicU64 = AtomicU64::new(0);
 /// Loans made since the start ([`Locked::lend`]).
 static LOANS: AtomicU64 = AtomicU64::new(0);
+/// The budget the governor holds the pool to outside the streaming pause, under the lowered
+/// one ([`Locked::govern`]); 0: none, the lowered one stands.
+static GOVERNED: AtomicU64 = AtomicU64::new(0);
+/// The count of looks at the card the governor last acted at, and the looks in a row since it
+/// found room to give back.
+static GOV_LOOK: AtomicU64 = AtomicU64::new(0);
+static GOV_CALM: AtomicU64 = AtomicU64::new(0);
+/// The title's own category budgets, as [`lower_budget`] found them, for the governor to lower
+/// in the pool's ratio.
+static CATEGORY_OWN: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
 /// What was said in the streaming pause held now ([`SAID_LENT`],
 /// [`SAID_HELD`], [`SAID_BLIND`], [`SAID_PAUSE`]), each once a pause; cleared as it ends.
 static PAUSE_SAID: AtomicU8 = AtomicU8::new(0);
@@ -328,6 +338,7 @@ fn lower_budget() {
         // them before a hand-out.
         unsafe {
             c[0] = at.read_volatile();
+            CATEGORY_OWN[i].store(c[0], Relaxed);
             c[1] = ((u128::from(c[0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
             at.write_volatile(c[1]);
         }
@@ -567,13 +578,18 @@ impl Locked {
     /// a loan is decided by it ([`Locked::lend`]), so by the ceiling the
     /// budget was held to.
     fn settle(&self) -> Pause {
-        let lowered = LOWERED.load(Relaxed);
-        if lowered == 0 {
+        if LOWERED.load(Relaxed) == 0 {
             return Pause::Off;
         }
+        let pause = self.streaming_pause();
+        if !pause {
+            self.govern();
+        }
+        // The budget the pool goes back to: the governor's where it holds one, else the lowered one.
+        let lowered = governed_or_lowered();
         let budget = self.budget();
         let mb = |b: u64| b >> 20;
-        if !self.streaming_pause() {
+        if !pause {
             if CEILING.load(Relaxed) == 0 && budget == lowered && PAUSE_SAID.load(Relaxed) == 0 {
                 return Pause::Off;
             }
@@ -635,6 +651,166 @@ impl Locked {
         }
         Pause::Held { ceiling, room }
     }
+}
+
+impl Locked {
+    /// The stream budget's governor, at a settle outside the streaming pause: every
+    /// [`GOV_EVERY`] looks at the card, the pool's budget is lowered where the card's memory
+    /// in use is past its target ([`crate::cardmem::over`]), and raised back towards the
+    /// lowered one where the card has room to spare ([`governed`]). The title's category
+    /// budgets follow in the pool's ratio, so its fit thins the lowest-priority textures
+    /// instead of only being refused. Lowered under the use, the budget stands at the use
+    /// ([`repaid`]) and hand-outs wait for the title's own releases. Off with
+    /// `LARP_STREAM_GOVERNOR=0`.
+    fn govern(&self) {
+        if !governor_on() {
+            return;
+        }
+        let lowered = LOWERED.load(Relaxed);
+        let (look, Some(room)) = crate::cardmem::room() else { return };
+        let last = GOV_LOOK.load(Relaxed);
+        if look.wrapping_sub(last) & 0xFFFF_FFFF < GOV_EVERY {
+            return;
+        }
+        GOV_LOOK.store(look, Relaxed);
+        let prev = governed_or_lowered();
+        let mut calm = GOV_CALM.load(Relaxed);
+        let next = governed(prev, lowered, crate::cardmem::over(), room, &mut calm);
+        GOV_CALM.store(calm, Relaxed);
+        if next == prev {
+            return;
+        }
+        GOVERNED.store(if next == lowered { 0 } else { next }, Relaxed);
+        self.set_categories(next);
+        tracing::info!(
+            card_over_mb = crate::cardmem::over() >> 20,
+            card_room_mb = room >> 20,
+            in_use_mb = self.used() >> 20,
+            "streamed memory: the governor {} the pool's budget from {} MB to {} MB (asked for: {} MB)",
+            if next < prev { "lowers" } else { "raises" },
+            prev >> 20,
+            next >> 20,
+            lowered >> 20
+        );
+    }
+
+    /// The title's category budgets in the ratio of `pool` to its own pool budget.
+    fn set_categories(&self, pool: u64) {
+        let own = OWN.load(Relaxed);
+        if own == 0 {
+            return;
+        }
+        for (i, c) in CATEGORY_OWN.iter().enumerate() {
+            let c = c.load(Relaxed);
+            if c == 0 {
+                continue;
+            }
+            let to = ((u128::from(c) * u128::from(pool) / u128::from(own)) as u64) & !0xFFFF;
+            // SAFETY: the title's ten budgets, eight bytes each, in its mapped image, written
+            // under its pager lock, which this holds.
+            unsafe { ((self.0.categories + i * 8) as *mut u64).write_volatile(to) };
+        }
+    }
+}
+
+/// The budget the pool goes back to outside the streaming pause: the governor's
+/// ([`GOVERNED`]) where it holds one, else the lowered one.
+fn governed_or_lowered() -> u64 {
+    match GOVERNED.load(Relaxed) {
+        0 => LOWERED.load(Relaxed),
+        g => g,
+    }
+}
+
+/// Looks at the card (one a frame) between two of the governor's steps.
+const GOV_EVERY: u64 = 30;
+/// The most a step lowers the budget by, and what a step gives back.
+const GOV_DOWN_MOST: u64 = 256 << 20;
+const GOV_UP: u64 = 128 << 20;
+/// The card's room under its target, held for [`GOV_CALM_STEPS`] steps in a row, that
+/// gives a step back.
+const GOV_ROOM: u64 = 768 << 20;
+const GOV_CALM_STEPS: u64 = 3;
+
+/// The governor's next budget from `prev`, with `lowered` the one asked for: over the card's
+/// target by `over`, down by that and 64 MB more (at most [`GOV_DOWN_MOST`]), never under
+/// [`governor_floor`]; with [`GOV_ROOM`] of room for [`GOV_CALM_STEPS`] steps in a row, up by
+/// [`GOV_UP`], never over `lowered`. In 64 KiB, as every budget.
+fn governed(prev: u64, lowered: u64, over: u64, room: u64, calm: &mut u64) -> u64 {
+    let floor = governor_floor(lowered);
+    if over > 0 {
+        *calm = 0;
+        let down = (over + (64 << 20)).min(GOV_DOWN_MOST);
+        return (prev.saturating_sub(down).max(floor) & !0xFFFF).min(prev);
+    }
+    if room < GOV_ROOM {
+        *calm = 0;
+        return prev;
+    }
+    *calm += 1;
+    if *calm < GOV_CALM_STEPS {
+        return prev;
+    }
+    *calm = 0;
+    (prev + GOV_UP).min(lowered) & !0xFFFF
+}
+
+/// The least the governor lowers the budget to: 55% of the one asked for.
+fn governor_floor(lowered: u64) -> u64 {
+    (lowered / 100 * 55) & !0xFFFF
+}
+
+/// Whether the stream budget's governor runs (`LARP_STREAM_GOVERNOR`, on unless `0` or `off`;
+/// never in tests, whose settles go by the lowered budget).
+fn governor_on() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let off = std::env::var("LARP_STREAM_GOVERNOR").ok().is_some_and(|v| {
+                let v = v.trim();
+                v == "0" || v.eq_ignore_ascii_case("off")
+            });
+            if !off {
+                tracing::info!(
+                    "streamed memory: a governor holds the pool's budget under the card's target, down to 55% of \
+                     the one asked for (LARP_STREAM_GOVERNOR=0: off)"
+                );
+            }
+            !off
+        })
+    }
+}
+
+#[test]
+fn the_governor_lowers_past_the_target_and_gives_back_with_room() {
+    const MB: u64 = 1 << 20;
+    let lowered = 2500 * MB;
+    let mut calm = 0;
+    // Over by 600 MB: down by the most a step takes.
+    assert_eq!(governed(lowered, lowered, 600 * MB, 0, &mut calm), lowered - 256 * MB);
+    // Over by 100 MB: down by that and 64 MB.
+    assert_eq!(governed(lowered, lowered, 100 * MB, 0, &mut calm), lowered - 164 * MB);
+    // Never under the floor.
+    let floor = governor_floor(lowered);
+    assert_eq!(governed(floor + MB, lowered, 600 * MB, 0, &mut calm), floor);
+    // Little room: it holds.
+    assert_eq!(governed(2000 * MB, lowered, 0, 300 * MB, &mut calm), 2000 * MB);
+    // Room for three steps in a row: up by a step, never over the one asked for.
+    calm = 0;
+    assert_eq!(governed(2000 * MB, lowered, 0, 1000 * MB, &mut calm), 2000 * MB);
+    assert_eq!(governed(2000 * MB, lowered, 0, 1000 * MB, &mut calm), 2000 * MB);
+    assert_eq!(governed(2000 * MB, lowered, 0, 1000 * MB, &mut calm), 2128 * MB);
+    calm = 2;
+    assert_eq!(governed(2450 * MB, lowered, 0, 1000 * MB, &mut calm), lowered);
+    // Over again: the calm starts over.
+    calm = 2;
+    governed(2000 * MB, lowered, 10 * MB, 0, &mut calm);
+    assert_eq!(calm, 0);
 }
 
 /// The title's streaming pause as a settle found it ([`Locked::settle`]):

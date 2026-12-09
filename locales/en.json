@@ -474,6 +474,7 @@
         "status.ditto_version_answers": "{0} answers.",
         "status.dlss_answers": "DLSS answers.",
         "status.exposure_active": "Active: {0} EV ({1}x linear brightness).",
+        "status.fg_auto_aside": "Standing aside: the game's frames come under {0} a second (back over {1}).",
         "status.fg_ditto_active": "DittoSR generates {0} to each frame ({1}x).",
         "status.fg_dlss_active": "DLSS generates {0} to each frame ({1}x).",
         "status.fg_fsr_active": "FSR generates {0} to each frame ({1}x), by {2}.",

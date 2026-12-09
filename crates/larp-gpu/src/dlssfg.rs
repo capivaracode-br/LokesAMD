@@ -283,6 +283,10 @@ pub fn status() -> String {
     if let Some(said) = crate::slfg::status() {
         return said;
     }
+    if AUTO_PAUSED.load(Relaxed) {
+        let min = auto_min();
+        return larp_core::i18n::format("status.fg_auto_aside", &[&min, &(min + AUTO_BACK_OVER)]);
+    }
     let (generator, most) = match offered() {
         Ok(found) => found,
         Err(why) => return larp_core::i18n::format("status.not_there", &[&why]),
@@ -333,10 +337,125 @@ fn asked() -> u32 {
 /// The generator asked for, and the count asked for within what it offers.
 fn wanted() -> (Generator, u32) {
     let generator = chosen();
+    if AUTO_PAUSED.load(Relaxed) {
+        return (generator, 0);
+    }
     match offered_by(generator) {
         Ok(most) if can(generator) => (generator, asked().min(most)),
         _ => (generator, 0),
     }
+}
+
+/// Frame generation stood aside by [`auto_step`]: the title's own frames came too slowly for
+/// generated ones to look right (at a low rate the frames it generates between two of the
+/// title's are far apart, and what moves most, the ground near the camera, smears and jumps).
+static AUTO_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// The title's frame rate under which frame generation stands aside, and how far over it the
+/// title's frames come (without it) before it is back: `LARP_FG_AUTO_MIN` (frames a second;
+/// unset or 0: never).
+fn auto_min() -> f64 {
+    static MIN: OnceLock<f64> = OnceLock::new();
+    *MIN.get_or_init(|| {
+        let min = std::env::var("LARP_FG_AUTO_MIN").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        let min = if min.is_finite() { min.clamp(0.0, 120.0) } else { 0.0 };
+        if min > 0.0 {
+            tracing::info!(
+                "frame generation: stands aside while the title's frames come under {min} a second, back over {} \
+                 (LARP_FG_AUTO_MIN)",
+                min + AUTO_BACK_OVER
+            );
+        }
+        min
+    })
+}
+
+/// How far over [`auto_min`] the title's frames must come to bring frame generation back: its
+/// own cost on the card, and a margin so that it does not go on and off.
+const AUTO_BACK_OVER: f64 = 6.0;
+/// How long the rate stays under the least before frame generation stands aside, and over it
+/// before it is back.
+const AUTO_OFF_AFTER: Duration = Duration::from_secs(2);
+const AUTO_ON_AFTER: Duration = Duration::from_secs(3);
+
+/// The title's presents, as [`auto_seen`] takes them.
+struct Auto {
+    last: Option<Instant>,
+    /// The title's frame time, averaged, in milliseconds (0: none yet).
+    ms: f64,
+    since: Option<Instant>,
+}
+static AUTO: Mutex<Auto> = Mutex::new(Auto { last: None, ms: 0.0, since: None });
+
+/// A present of the title's at `now`: its frame rate is followed, and frame generation stands
+/// aside or comes back by it ([`auto_step`]). Nothing while none is asked for.
+fn auto_seen(now: Instant) {
+    let min = auto_min();
+    if min <= 0.0 || asked() == 0 {
+        AUTO_PAUSED.store(false, Relaxed);
+        return;
+    }
+    let mut a = held(&AUTO);
+    let Some(last) = a.last.replace(now) else { return };
+    let dt = now.duration_since(last).as_secs_f64() * 1000.0;
+    // A load or a pause of the title's is no frame rate: start over.
+    if dt > 500.0 {
+        a.ms = 0.0;
+        a.since = None;
+        return;
+    }
+    a.ms = if a.ms == 0.0 { dt } else { a.ms * 0.9 + dt * 0.1 };
+    let fps = 1000.0 / a.ms.max(0.001);
+    let paused = AUTO_PAUSED.load(Relaxed);
+    let next = auto_step(paused, fps, min, now, &mut a.since);
+    if next != paused {
+        AUTO_PAUSED.store(next, Relaxed);
+        if next {
+            tracing::info!("frame generation: stands aside, the title's frames come at {fps:.1} a second (under {min})");
+        } else {
+            tracing::info!("frame generation: back, the title's frames come at {fps:.1} a second");
+        }
+    }
+}
+
+/// Whether frame generation stands aside after a present with the title's frames at `fps`:
+/// aside once they have come under `min` for [`AUTO_OFF_AFTER`], back once they have come over
+/// `min` and [`AUTO_BACK_OVER`] for [`AUTO_ON_AFTER`]. `since`: when the rate crossed, kept
+/// between presents.
+fn auto_step(paused: bool, fps: f64, min: f64, now: Instant, since: &mut Option<Instant>) -> bool {
+    let (crossed, after) = if paused { (fps > min + AUTO_BACK_OVER, AUTO_ON_AFTER) } else { (fps < min, AUTO_OFF_AFTER) };
+    if !crossed {
+        *since = None;
+        return paused;
+    }
+    let from = *since.get_or_insert(now);
+    if now.duration_since(from) >= after {
+        *since = None;
+        return !paused;
+    }
+    paused
+}
+
+#[test]
+fn frame_generation_stands_aside_under_the_least_and_comes_back_well_over_it() {
+    let t = Instant::now();
+    let at = |ms: u64| t + Duration::from_millis(ms);
+    let mut since = None;
+    // Under 20 a second: aside only after two seconds of it.
+    assert!(!auto_step(false, 17.0, 20.0, at(0), &mut since));
+    assert!(!auto_step(false, 17.0, 20.0, at(1500), &mut since));
+    assert!(auto_step(false, 17.0, 20.0, at(2000), &mut since));
+    // A moment over the least starts the count over.
+    let mut since = None;
+    assert!(!auto_step(false, 17.0, 20.0, at(0), &mut since));
+    assert!(!auto_step(false, 22.0, 20.0, at(1000), &mut since));
+    assert!(!auto_step(false, 17.0, 20.0, at(2500), &mut since));
+    // Aside: back only well over the least, for three seconds.
+    let mut since = None;
+    assert!(auto_step(true, 24.0, 20.0, at(0), &mut since));
+    assert!(auto_step(true, 24.0, 20.0, at(9000), &mut since));
+    assert!(auto_step(true, 27.0, 20.0, at(10000), &mut since));
+    assert!(!auto_step(true, 27.0, 20.0, at(13000), &mut since));
 }
 
 /// The frames generated to each of the title's as of its last present (0:
@@ -2038,6 +2157,7 @@ pub(crate) fn present(
     // here whether or not this frame is generated: a copy of an earlier
     // frame's composite is never taken for a later one's.
     let hudless = crate::hudless::presented(&shown.texture);
+    auto_seen(Instant::now());
     let target = wanted();
     if target.1 == 0 && generated_each() == 0 {
         // Off, and nothing of ours is left.
