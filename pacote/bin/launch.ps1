@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = '14'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
