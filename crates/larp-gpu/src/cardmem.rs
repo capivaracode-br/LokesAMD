@@ -343,6 +343,42 @@ pub(crate) fn share_pool() -> bool {
 /// size: a card of 10 GB has about 9.)
 const SHARE_UNDER: u64 = 10 << 30;
 
+/// Whether the small host copies are packed into heaps they share (`crate::copyheaps`): on
+/// every AMD card, and on any card whose budget is under [`SHARE_UNDER`] ([`packs_on`]). A
+/// committed buffer of 64 KiB takes 256 KiB on AMD's driver whatever the card's size (about
+/// 430 MB more on an RX 6600 XT, upstream larp ea37180's measure); on another driver four
+/// copies in a heap of 256 KiB take what four committed would. `LARP_PACK_COPIES=1` or `0`
+/// says it for the run, whatever the card. From clancy-larp 097e806/5dc14f5 (ka1qux).
+pub(crate) fn pack_copies() -> bool {
+    static ASKED: std::sync::LazyLock<Option<bool>> =
+        std::sync::LazyLock::new(|| match std::env::var("LARP_PACK_COPIES").as_deref() {
+            Ok("1") => Some(true),
+            Ok("0") => Some(false),
+            _ => None,
+        });
+    // By the first figures there are, and then for the run, as [`share_pool`].
+    static BY_CARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    ASKED.unwrap_or_else(|| match BY_CARD.get() {
+        Some(&pack) => pack,
+        None => figures().is_some_and(|f| {
+            *BY_CARD.get_or_init(|| packs_on(crate::host::host().is_some_and(|h| h.is_amd()), f.budget))
+        }),
+    })
+}
+
+/// [`pack_copies`]' rule by the card: an AMD card's, or a budget under [`SHARE_UNDER`].
+fn packs_on(amd: bool, budget: u64) -> bool {
+    amd || budget < SHARE_UNDER
+}
+
+#[test]
+fn copies_are_packed_on_amd_cards_and_on_any_card_under_ten_gb() {
+    assert!(packs_on(true, 15 << 30));
+    assert!(packs_on(true, 7_365 << 20));
+    assert!(packs_on(false, 7_365 << 20));
+    assert!(!packs_on(false, 15 << 30));
+}
+
 /// The bytes [`may_place`] allowed since the last look at the system.
 static PLACED_SINCE: AtomicU64 = AtomicU64::new(0);
 
