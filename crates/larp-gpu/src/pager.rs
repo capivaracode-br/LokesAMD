@@ -584,6 +584,13 @@ impl Locked {
         let pause = self.streaming_pause();
         if !pause {
             self.govern();
+        } else if GOVERNED.swap(0, Relaxed) != 0 {
+            // A pause is a scripted prestream: the title must see its pool filled, or it
+            // takes it for deadlocked (0x80000003 at +0x2279daa, which budgets far under its
+            // own bring on). The governor lets go; it may lower again after the pause.
+            self.set_categories(LOWERED.load(Relaxed));
+            GOV_CALM.store(0, Relaxed);
+            tracing::info!("streamed memory: the governor lets go for the title's streaming pause");
         }
         // The budget the pool goes back to: the governor's where it holds one, else the lowered one.
         let lowered = governed_or_lowered();
@@ -755,9 +762,10 @@ fn governed(prev: u64, lowered: u64, over: u64, room: u64, calm: &mut u64) -> u6
     (prev + GOV_UP).min(lowered) & !0xFFFF
 }
 
-/// The least the governor lowers the budget to: 55% of the one asked for.
+/// The least the governor lowers the budget to: 70% of the one asked for (budgets far under
+/// the title's own starve its prestreams).
 fn governor_floor(lowered: u64) -> u64 {
-    (lowered / 100 * 55) & !0xFFFF
+    (lowered / 100 * 70) & !0xFFFF
 }
 
 /// Whether the stream budget's governor runs (`LARP_STREAM_GOVERNOR`, on unless `0` or `off`;
@@ -777,7 +785,7 @@ fn governor_on() -> bool {
             });
             if !off {
                 tracing::info!(
-                    "streamed memory: a governor holds the pool's budget under the card's target, down to 55% of \
+                    "streamed memory: a governor holds the pool's budget under the card's target, down to 70% of \
                      the one asked for (LARP_STREAM_GOVERNOR=0: off)"
                 );
             }

@@ -545,6 +545,13 @@ fn lay_out(
             return Err(Why::NoHeap);
         };
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+        // The pool's members are the title's render targets and depth buffers: placed
+        // here they take their heap's priority, which is theirs (high), so that Windows
+        // does not move this heap off the card first under pressure (a let-go layout's
+        // spare kept the priority it was made with). Off with LARP_RESIDENCY_ALIAS_POOL=0.
+        if crate::residency::alias_pool() {
+            crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
+        }
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;
         heaps.push(heap);

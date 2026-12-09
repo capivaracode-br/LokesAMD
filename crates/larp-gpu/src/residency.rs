@@ -105,6 +105,24 @@ pub(crate) fn enabled() -> bool {
     })
 }
 
+/// Whether the shared alias pool's heaps (`crate::poolheap`, cards with a budget under
+/// 10 GiB) are tagged [`Priority::Critical`], as the committed render targets and depth
+/// buffers they stand for are (`LARP_RESIDENCY_ALIAS_POOL`, default on, `0` turns it off;
+/// needs `LARP_RESIDENCY_PRIORITY` on).
+///
+/// Left at the default priority, that heap is what Windows moves off the card under
+/// pressure, and the wait for the card climbs to 90-128 ms a frame from then on (LarpCity
+/// #3789). On an 8 GB card (#4650) a drive without it fell from 25.9 to 7.7 fps with the
+/// wait at 98 ms, with it only to 18-20 with the wait at 3-15 ms. Port of LarpCity 3c47b30.
+pub(crate) fn alias_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = enabled() && flag_on(std::env::var_os("LARP_RESIDENCY_ALIAS_POOL").as_deref());
+        tracing::info!(on, "residency: the shared alias pool's heaps at the render targets' priority (LARP_RESIDENCY_ALIAS_POOL)");
+        on
+    })
+}
+
 /// Classifies a committed texture's `D3D12_RESOURCE_FLAGS` bitmask into a
 /// residency tier, or `None` to leave read-only/streamed textures at WDDM's
 /// default `NORMAL` priority.
