@@ -1,0 +1,30 @@
+Lokes - port do larp otimizado pra AMD (Ryzen 5000+ e Radeon RX 6000+)
+Feito por Paulo Ricardo (PauloBrs), com o Claude (Anthropic).
+
+Licenca: GPL-3.0-or-later, a mesma do larp (arquivo LICENSE no codigo). Quem repassar o
+Lokes compilado deve oferecer o codigo-fonte junto, como a GPL pede.
+
+O QUE E DO LOKES
+- Nitidez: anti-ghosting sobre os quadros gerados pelo FSR (opcao nitidez).
+- Gerador de quadros esperto (frame_generation_min) e perfil grafico automatico
+  pela VRAM (perfil_grafico), stream_budget/kept_mips/upscaler/texturas em auto.
+- Ajustes do pacote: launcher em portugues, alias_reuse, stream_loan, pagefile e
+  rotacao de logs, montar-pacote.
+
+DE ONDE VEIO O RESTO (com nossos agradecimentos)
+- larp: a camada de traducao em si (larp original e seus contribuidores).
+- LarpCity (github.com/larpcity/larp): base v1.2.4-amd e correcoes da v1.3.0 e
+  v1.3.1-rc.3-test1 (XMA, cache de pipelines, prioridade do alias pool, DirectStorage).
+- clancy-larp, de ka1qux (github.com/ka1qux/clancy-larp): correcoes das versoes 1.5.x
+  a 1.7.3 - emprestimo do streaming alem do espaco da placa, guarda do compilador,
+  orcamento atomico, mapeamento de tiles, DirectStorage em paralelo, agua, copias
+  agrupadas na AMD, texturas por tamanho, reserva ociosa, ritmo regular com o FSR,
+  fim do jogo, EcoQoS, e as correcoes do larp que ele trouxe.
+- VODKA: texturas separadas por tamanho e liberacao da reserva ociosa (via Clancy).
+- port-gellhorn, de luannzin: decodificacao de audio em threads proprias (via Clancy).
+- Zelbrad / VIda-LARP: ritmo regular de quadros (even pacing).
+- larp-amd e larp-linux (Bad3r): correcoes portadas pelo LarpCity e pelo Clancy.
+- AMD FidelityFX SDK (FSR 3/4, geracao de quadros), Microsoft D3D12 Memory Allocator,
+  DirectStorage, SDL: bibliotecas de terceiros com as licencas delas.
+
+O jogo nao vem junto: cada um usa a sua propria copia.

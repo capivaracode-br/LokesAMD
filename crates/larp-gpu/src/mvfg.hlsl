@@ -9,7 +9,8 @@
 // passes: 1 prep (B's motion dilated by nearest depth), 0 clear (keys and level 0, before each generated frame),
 // 2 scatter keys (B's texels to time t, 2x2 footprint, the nearest wins), 3 scatter motion (the winners),
 // 4 pyramid down (farthest valid child), 5 pyramid up (holes take the parent), 6 resolve at the picture's size;
-// 7 the title's interface put back over a frame generated from pictures without it (crate::mvfg::interface).
+// 7 the title's interface put back over a frame generated from pictures without it (crate::mvfg::interface);
+// 8 Nitidez, Lokes' anti-ghosting over a frame another generator made (crate::mvfg::nitidez).
 
 cbuffer Constants : register(b0)
 {
@@ -498,5 +499,70 @@ bool near_edge(bool inA_, int2 q, float zP)
     w = saturate(w * 64.0);
     if (w > 0.0)
         outImg[p] = lerp(outImg[p], shown, w);
+}
+#elif PASS == 8 // ---------------- Nitidez: anti-ghosting over a frame another generator made ----------------
+// (crate::mvfg::nitidez; Lokes) frameA the title's picture before, frameB this one, depthB and mvB this one's depth
+// and motion; outImg the frame generated half-way between them (FSR's). t: the strength, 0 to 1; level: 1 tints
+// what was corrected red.
+//
+// A ghost is colour the generator put where neither real frame has it near: the trail of something that moved, a
+// double edge. Each generated pixel is (1) held inside the colours both real frames show around the places it came
+// from, half the motion back in B and half forward in A (the box a temporal filter keeps its history in), and
+// (2) where the motion cannot be trusted - the two real frames disagree there, or it is fast, as the ground near
+// the camera - taken towards B's texel carried half-way: one sharp image instead of two blended ones.
+float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
+{
+    const int2 p = int2(id.xy);
+    if (p.x >= int(osz.x) || p.y >= int(osz.y))
+        return;
+    const float2 o2r = float2(rsz) / float2(osz);
+    const int2 q = int2((float2(p) + 0.5) * o2r);
+    // The motion of the nearest texel around: an edge moves with what is in front of it.
+    float nearest = -1.0;
+    float2 m = float2(0.0, 0.0);
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 n = q + int2(x, y);
+            const float z = rzB(n);
+            if (z > nearest)
+            {
+                nearest = z;
+                m = mB(n);
+            }
+        }
+    }
+    m /= o2r; // render pixels to the picture's
+    const float2 inv = 1.0 / float2(osz);
+    const float2 c = float2(p) + 0.5;
+    const float2 posB = c - 0.5 * m;
+    const float2 posA = c + 0.5 * m;
+    float3 lo = float3(1e30, 1e30, 1e30);
+    float3 hi = float3(-1e30, -1e30, -1e30);
+    [unroll] for (int k = 0; k < 9; ++k)
+    {
+        const float2 off = float2(float(k % 3) - 1.0, float(k / 3) - 1.0);
+        const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
+        const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
+        lo = min(lo, min(a, b));
+        hi = max(hi, max(a, b));
+    }
+    const float4 g = outImg[p];
+    const float3 boxed = clamp(g.rgb, lo, hi);
+    const float3 a0 = frameA.SampleLevel(linearClamp, posA * inv, 0.0).rgb;
+    const float3 b0 = frameB.SampleLevel(linearClamp, posB * inv, 0.0).rgb;
+    const float la = lum(a0), lb = lum(b0);
+    const float disagree = abs(la - lb) / max(max(la, lb), 1e-3);
+    const float speed = length(m);
+    const float w = saturate(t) * saturate(max((disagree - 0.1) * 2.0, (speed - 6.0) / 40.0));
+    float3 o = lerp(lerp(g.rgb, boxed, saturate(t * 2.0)), b0, w);
+    if (level != 0u)
+    {
+        const float clamped = any(abs(boxed - g.rgb) > 1e-4) ? 0.5 : 0.0;
+        o = lerp(o, float3(max(hi.r, 1.0), 0.0, 0.0), max(w, clamped));
+    }
+    outImg[p] = float4(o, g.a);
 }
 #endif

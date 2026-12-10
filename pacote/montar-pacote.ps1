@@ -48,7 +48,7 @@ foreach ($item in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D
 # SDL3.dll e opcional (controles DualShock/DualSense por SDL); vem junto se o pacote base tiver.
 if (Test-Path (Join-Path $baseBin 'SDL3.dll')) { Copy-Item (Join-Path $baseBin 'SDL3.dll') $bin }
 Copy-Item (Join-Path $pacote 'bin\launch.ps1'), (Join-Path $pacote 'bin\configure.ps1'), (Join-Path $pacote 'bin\update-from-old-folder.ps1') $bin
-foreach ($f in 'configure.cmd', 'series-x.cmd', 'series-s.cmd', 'update-from-old-folder.cmd', 'controls.example.ini', '2b-Optional-Defender-Exclusion-RunAsAdmin.bat', 'LEIA-ME.txt') {
+foreach ($f in 'configure.cmd', 'series-x.cmd', 'series-s.cmd', 'update-from-old-folder.cmd', 'controls.example.ini', '2b-Optional-Defender-Exclusion-RunAsAdmin.bat', 'LEIA-ME.txt', 'CREDITOS.txt') {
     Copy-Item (Join-Path $pacote $f) $saidaCheia
 }
 # options.ini: o de uma montagem anterior fica (sao os ajustes de quem joga); senao, o desta pasta.
@@ -57,7 +57,7 @@ if (-not (Test-Path $ini)) { Copy-Item (Join-Path $pacote 'options.ini') $ini }
 else { Write-Host "options.ini ja existia em $saidaCheia e foi mantido; o novo esta em pacote\options.ini" }
 
 $hash = (Get-FileHash $exe).Hash.Substring(0, 12).ToLowerInvariant()
-"larp.exe: larp v1.2.4-amd + ajustes da equipe (branch nosso-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
+"larp.exe: Lokes (port do larp v1.2.4-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
 DLLs de: $Base
 Montado em $(Get-Date -Format 'yyyy-MM-dd HH:mm') por pacote\montar-pacote.ps1" | Set-Content -Encoding utf8 (Join-Path $saidaCheia 'BUILD.txt')
 

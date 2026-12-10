@@ -56,7 +56,8 @@ const DOWN: usize = 4;
 const UP: usize = 5;
 const RESOLVE: usize = 6;
 const INTERFACE: usize = 7;
-const PASSES: usize = 8;
+const NITIDEZ: usize = 8;
+const PASSES: usize = 9;
 
 // The shader's flags.
 const F_DEPTH_INVERTED: u32 = 1;
@@ -670,5 +671,162 @@ pub(crate) fn interface(
         }
         list.ResourceBarrier(std::slice::from_ref(&all_uav));
     }
+    Ok(())
+}
+
+/// Nitidez (Lokes): the strength of the anti-ghosting pass over FSR's generated frames, 0 (off) to 1, from
+/// `LARP_NITIDEZ` (`off`, `on` = 0.7, or a number); and whether it tints what it corrected (`LARP_NITIDEZ_DEBUG=1`).
+pub(crate) fn nitidez_strength() -> f32 {
+    static STRENGTH: OnceLock<f32> = OnceLock::new();
+    *STRENGTH.get_or_init(|| {
+        let asked = std::env::var("LARP_NITIDEZ").ok();
+        let strength = match asked.as_deref().map(str::trim) {
+            None | Some("") | Some("off") | Some("0") => 0.0,
+            Some("on") => 0.7,
+            Some(v) => v.parse::<f32>().ok().filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, 1.0)),
+        };
+        if strength > 0.0 {
+            tracing::info!(strength, debug = nitidez_debug(), "Nitidez: anti-ghosting over FSR's generated frames (LARP_NITIDEZ)");
+        }
+        strength
+    })
+}
+
+fn nitidez_debug() -> bool {
+    static DEBUG: OnceLock<bool> = OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var("LARP_NITIDEZ_DEBUG").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Nitidez's own copy of the title's picture before: the frame FSR generated sits half-way between it and this one.
+struct NitidezHistory {
+    picture: ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    valid: bool,
+}
+static NITIDEZ_HISTORY: Mutex<Option<NitidezHistory>> = Mutex::new(None);
+
+/// What [`nitidez`] is given.
+pub(crate) struct NitidezFrame<'a> {
+    /// The title's picture and our copies of its depth and motion vectors, in the state of a shader's read outside
+    /// the pixel stage; the generated frame, in that of unordered access. Each is left as it was.
+    pub picture: &'a ID3D12Resource,
+    pub depth: &'a ID3D12Resource,
+    pub vectors: &'a ID3D12Resource,
+    pub output: &'a ID3D12Resource,
+    pub size: [u32; 2],
+    pub format: DXGI_FORMAT,
+    /// The part of the motion vectors and depth in use, and the vectors' scale to render pixels.
+    pub render: [u32; 2],
+    pub vectors_scale: [f32; 2],
+    pub depth_inverted: bool,
+    pub reset: bool,
+}
+
+/// Records Nitidez (Lokes' anti-ghosting) over `f.output`, the frame another generator made half-way between the
+/// title's picture before and `f.picture`; then keeps `f.picture` as the picture before. Nothing but the copy after a
+/// reset or on the first frame. Err: what failed.
+pub(crate) fn nitidez(list: &ID3D12GraphicsCommandList, f: &NitidezFrame) -> Result<(), String> {
+    let strength = nitidez_strength();
+    if strength <= 0.0 {
+        return Ok(());
+    }
+    let host = crate::host::host().ok_or("no host device")?;
+    let device = &host.device;
+    let shared = shared(device)?;
+    let mut held = NITIDEZ_HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    if held.as_ref().is_none_or(|h| h.size != f.size || h.format != f.format) {
+        let picture = make_resource(&texture_desc(f.size, f.format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "Nitidez's picture before")?;
+        *held = Some(NitidezHistory { picture, size: f.size, format: f.format, valid: false });
+    }
+    let history = held.as_mut().ok_or("no history")?;
+    let all_uav = D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::ManuallyDrop::new(None) }),
+        },
+    };
+    if history.valid && !f.reset {
+        let mut flags = switches() & 256; // the vectors' direction, as MVFG reads them
+        if read_format(f.format) == DXGI_FORMAT_R16G16B16A16_FLOAT {
+            flags |= F_HDR;
+        }
+        if f.depth_inverted {
+            flags |= F_DEPTH_INVERTED;
+        }
+        let constants = Constants {
+            rsz: [f.render[0].max(1), f.render[1].max(1)],
+            rsz_a: [f.render[0].max(1), f.render[1].max(1)],
+            osz: f.size,
+            vscale: f.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
+            vscale_a: [1.0, 1.0],
+            t: strength,
+            level: u32::from(nitidez_debug()),
+            flags,
+            near: 0.1,
+            far: 1e7,
+            pad: 0,
+        };
+        let format_of = |r: &ID3D12Resource| {
+            // SAFETY: a live resource.
+            unsafe { r.GetDesc() }.Format
+        };
+        let srv = |resource: &ID3D12Resource, format: DXGI_FORMAT, at: D3D12_CPU_DESCRIPTOR_HANDLE| {
+            let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: read_format(format),
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+                },
+            };
+            // SAFETY: a live resource and a slot of our heap.
+            unsafe { device.CreateShaderResourceView(resource, Some(&desc), at) };
+        };
+        let slot = shared.next.fetch_add(1, Relaxed) % TABLES * TABLE;
+        let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: shared.cpu + ((slot + at) * shared.step) as usize };
+        srv(&history.picture, f.format, cpu(0));
+        srv(f.picture, f.format, cpu(1));
+        srv(f.depth, format_of(f.depth), cpu(2));
+        srv(f.vectors, format_of(f.vectors), cpu(3));
+        // t4 and t5 are not read by this pass; they are given B's so that every slot of the table is a view.
+        srv(f.depth, format_of(f.depth), cpu(4));
+        srv(f.vectors, format_of(f.vectors), cpu(5));
+        let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: write_format(f.format),
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+        };
+        // SAFETY: a live resource and a slot of our heap.
+        unsafe { device.CreateUnorderedAccessView(f.output, None::<&ID3D12Resource>, Some(&uav), cpu(15)) };
+        let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: shared.gpu + u64::from(slot * shared.step) };
+        // SAFETY: an open list; our heap, root signature and pipeline, live for the run; the table written above;
+        // the caller's resources live until the list has run.
+        unsafe {
+            list.ResourceBarrier(std::slice::from_ref(&all_uav));
+            list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
+            list.SetComputeRootSignature(&shared.root);
+            list.SetPipelineState(&shared.pipelines[NITIDEZ]);
+            list.SetComputeRoot32BitConstants(0, CONSTANTS, (&constants as *const Constants).cast(), 0);
+            list.SetComputeRootDescriptorTable(1, table);
+            list.Dispatch(f.size[0].div_ceil(8), f.size[1].div_ceil(8), 1);
+            list.ResourceBarrier(std::slice::from_ref(&all_uav));
+        }
+    }
+    // This picture becomes the one before.
+    // SAFETY: an open list; live resources in the states named.
+    unsafe {
+        list.ResourceBarrier(&[
+            transition(f.picture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            transition(&history.picture, HISTORY_REST, D3D12_RESOURCE_STATE_COPY_DEST),
+        ]);
+        list.CopyResource(&history.picture, f.picture);
+        list.ResourceBarrier(&[
+            transition(f.picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            transition(&history.picture, D3D12_RESOURCE_STATE_COPY_DEST, HISTORY_REST),
+        ]);
+    }
+    history.valid = true;
     Ok(())
 }

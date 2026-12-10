@@ -2372,6 +2372,28 @@ pub(crate) fn present(
                             hudless: hudless.as_ref(),
                         };
                         failure = context.generate(list, &frame).err();
+                        // Nitidez (Lokes): anti-ghosting over the frame FSR generated, then this picture kept
+                        // as the one before (`crate::mvfg::nitidez`; off unless LARP_NITIDEZ asks for it).
+                        if failure.is_none() && context.library() == crate::ffx::Library::Amd {
+                            let nitidez = crate::mvfg::NitidezFrame {
+                                picture: &pictures.kept,
+                                depth: &inputs.copies.depth,
+                                vectors: &inputs.copies.vectors,
+                                output: &pictures.generated[0],
+                                size,
+                                format,
+                                render: inputs.vectors_size,
+                                vectors_scale: inputs.vectors_scale,
+                                depth_inverted: inputs.depth_inverted,
+                                reset,
+                            };
+                            if let Err(why) = crate::mvfg::nitidez(list, &nitidez) {
+                                static SAID: AtomicBool = AtomicBool::new(false);
+                                if !SAID.swap(true, Relaxed) {
+                                    tracing::warn!("Nitidez: not run ({why})");
+                                }
+                            }
+                        }
                         if let (None, Some(bare)) = (&failure, bare) {
                             let generated = &pictures.generated[..1];
                             if let Err(why) = crate::mvfg::interface(list, &pictures.kept, bare, generated, size, format) {

@@ -1,4 +1,4 @@
-# Starts the game with bin\larp.exe (larp v1.2.4-amd com os ajustes da equipe: branch nosso-amd), in its window, and waits for it to end. Started
+# Lokes: starts the game with bin\larp.exe (Lokes, port baseado no larp v1.2.4-amd; creditos em CREDITOS.txt), in its window, and waits for it to end. Started
 # by series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand
 # on -Intro, which keeps the game's intro video.
 #
@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -61,6 +61,7 @@ Check 'coherent_views' 'off|on|default' 'off, on or default'
 Check 'alias_reuse' 'off|on' 'off or on'
 Check 'stream_loan' 'off|on' 'off or on'
 Check 'audio_thread' 'off|on' 'off or on'
+Check 'nitidez' 'off|on|debug|0?\.\d+|1' 'off, on, debug or a strength from 0.1 to 1'
 Check 'frame_generation_min' 'off|\d{1,2}' 'off or a frame rate (10 to 60)'
 Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
 Check 'trainer' 'off|on' 'off or on'
@@ -142,6 +143,13 @@ elseif ($opt['coherent_views'] -eq 'on') { $env:LARP_COHERENT_VIEWS = '1' }
 if ($opt['alias_reuse'] -eq 'off') { $env:LARP_ALIAS_REUSE = '0' }
 if ($opt['stream_loan'] -eq 'off') { $env:LARP_STREAM_LOAN = '0' }
 if ($opt['audio_thread'] -eq 'on') { $env:LARP_AUDIO_DECODE_THREAD = '1' }
+# Nitidez (Lokes): anti-ghosting sobre os quadros que o FSR gera. on = forca 0.7; debug = on e pinta de vermelho o que corrigiu.
+switch ($opt['nitidez']) {
+    'off' { }
+    'on' { $env:LARP_NITIDEZ = 'on' }
+    'debug' { $env:LARP_NITIDEZ = 'on'; $env:LARP_NITIDEZ_DEBUG = '1' }
+    default { $env:LARP_NITIDEZ = $opt['nitidez'] }
+}
 if ($opt['frame_generation_min'] -ne 'off') { $env:LARP_FG_AUTO_MIN = $opt['frame_generation_min'] }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
@@ -203,7 +211,9 @@ if ($SeriesS) { $args_ += @('--console', 'series-s') }
 if ($opt['stream_budget'] -ne 'default') { $args_ += @('--stream-budget', $opt['stream_budget']) }
 $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
+Write-Host "Lokes - port AMD do larp (creditos em CREDITOS.txt)"
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
+Write-Host "Nitidez (anti-ghosting): $($opt['nitidez'])"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 if ($vramGB -gt 0) { Write-Host "VRAM: $vramGB GB, mips guardados: $($opt['kept_mips_mb']) MB" }
 Write-Host "perfil grafico: $($opt['perfil_grafico'])"

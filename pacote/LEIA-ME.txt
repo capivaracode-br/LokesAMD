@@ -1,4 +1,5 @@
-larp v1.2.4-amd + ajustes da equipe (branch nosso-amd)
+Lokes - port do larp otimizado pra AMD (base: larp v1.2.4-amd + ajustes proprios)
+Creditos de tudo que veio de outros projetos: CREDITOS.txt
 Perfil AMD: Ryzen 5000 em diante, Radeon RX 6000 em diante (8 GB de VRAM ou mais).
 
 1. configure.cmd   uma vez: pede a pasta do jogo (a que tem game_scarlett_master.exe).
