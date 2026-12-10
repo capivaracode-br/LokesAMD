@@ -312,8 +312,12 @@ extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     // A user close (close button, Alt+F4, window or taskbar menu); a
-    // console title never sees one, nor a WM_CLOSE from it.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
+    // console title never sees one, nor a WM_CLOSE from it. A WM_CLOSE sent
+    // straight (Task Manager's End task, Windows 11's Alt+Tab close, other
+    // programs) is a close too: left to Windows, it destroyed the window and
+    // the title ran on without one, clancy.exe left running with nothing shown
+    // (the launcher then said the game was open).
+    if (message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize) || message == wm::WM_CLOSE {
         end_title("window closed", Box::new(|| {}));
         return 0;
     }
@@ -395,7 +399,21 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
         std::thread::sleep(SUSPEND_DEADLINE);
         late("did not finish suspending in time");
     });
+    // The last word: the process ends by this time whatever holds the steps above (`then`, or
+    // [`end`]'s cleanup waiting on a lock a stuck thread keeps). A process left running with
+    // the game's window gone kept the launcher saying the game was open (Clancy 1.7.1).
+    std::thread::spawn(|| {
+        larp_tracy::thread_name("larp: end deadline");
+        std::thread::sleep(SUSPEND_DEADLINE + END_DEADLINE);
+        tracing::warn!(seconds = (SUSPEND_DEADLINE + END_DEADLINE).as_secs(), "title: still running after the end began; the process is ended now");
+        // SAFETY: ends this process.
+        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    });
 }
+
+/// How long [`end`]'s cleanup may take, and the end as a whole after the suspend's deadline.
+const CLEANUP_DEADLINE: Duration = Duration::from_secs(5);
+const END_DEADLINE: Duration = Duration::from_secs(14);
 
 /// Set in the environment of a relaunched `larp`: an inherited handle
 /// of the process it replaces.
@@ -454,10 +472,25 @@ pub fn wait_for_previous() {
 }
 
 fn end() {
-    // Release any stiff DualSense triggers and stop pad rumble before terminating.
-    super::gameinput::shutdown();
-    // Compiled host pipelines kept for the next run.
-    larp_gpu::pipeline::save_pipeline_cache();
+    // The cleanup on a thread of its own, for [`CLEANUP_DEADLINE`] at most: a step that waits
+    // for ever (a lock a stuck thread keeps) no longer keeps the process alive; which step it
+    // was is said.
+    let step = std::sync::Arc::new(Mutex::new("releasing the pads' triggers and rumble"));
+    let at = step.clone();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        larp_tracy::thread_name("larp: end cleanup");
+        // Release any stiff DualSense triggers and stop pad rumble before terminating.
+        super::gameinput::shutdown();
+        *at.lock().unwrap_or_else(|e| e.into_inner()) = "saving the pipeline cache";
+        // Compiled host pipelines kept for the next run.
+        larp_gpu::pipeline::save_pipeline_cache();
+        let _ = done.send(());
+    });
+    if finished.recv_timeout(CLEANUP_DEADLINE).is_err() {
+        let step = *step.lock().unwrap_or_else(|e| e.into_inner());
+        tracing::warn!(step, seconds = CLEANUP_DEADLINE.as_secs(), "title: the end's cleanup did not finish; the process is ended without it");
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

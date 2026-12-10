@@ -37,17 +37,36 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 /// When the last frame began, for even pacing ([`even_pacing`]).
 static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// `LARP_EVEN_PACING=1`: frames begin at least one interval apart, never
-/// sooner to catch up (see [`wait`]). Off unless set. (Zelbrad/VIda-LARP 6426a77.)
+/// Even pacing: frames begin at least one interval apart, never sooner to catch up (see
+/// [`wait`]). (Zelbrad/VIda-LARP 6426a77.) `LARP_EVEN_PACING=1` always, `0` never; unset,
+/// while AMD's frame generation generates: measured there (1.7.1, RX 7800 XT, 1440p, the title
+/// at 27 fps under a cap of 60) the longest steps between shown pictures 22 % shorter and the
+/// slowest 1 % of the title's frames about 60 % faster, no cost in fps; with Intel's
+/// frame generation, which paces its own pictures, no gain.
 fn even_pacing() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("LARP_EVEN_PACING").is_ok_and(|v| v.trim() == "1");
-        if on {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        Always,
+        Never,
+        WithFsr,
+    }
+    static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| match std::env::var("LARP_EVEN_PACING").as_deref().map(str::trim) {
+        Ok("1") => {
             tracing::info!("frame pacing: even (a frame begins at least one interval after the last, never sooner to catch up)");
+            Mode::Always
         }
-        on
-    })
+        Ok("0") => Mode::Never,
+        _ => {
+            tracing::info!("frame pacing: even while AMD's frame generation generates (LARP_EVEN_PACING=1 always, 0 never)");
+            Mode::WithFsr
+        }
+    });
+    match mode {
+        Mode::Always => true,
+        Mode::Never => false,
+        Mode::WithFsr => crate::dlssfg::fsr_generating(),
+    }
 }
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
