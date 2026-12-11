@@ -338,23 +338,23 @@ fn stretch_asked() -> bool {
 
 /// `vp` narrowed to the aspect of a `src` (width, height) drawn into it, centred, with bars
 /// left and right (a wider viewport) or above and below (a taller one); `vp` itself when the
-/// two agree within 1%. A 16:9 picture on a 21:9 output made at the display's size
-/// (`LARP_DISPLAY_SIZE`) was stretched across it.
-fn fit_aspect(vp: D3D12_VIEWPORT, src: [u64; 2]) -> D3D12_VIEWPORT {
-    if src[0] == 0 || src[1] == 0 || vp.Width <= 0.0 || vp.Height <= 0.0 {
+/// two agree within 1%. `shown` is the aspect `vp` is seen at on the screen: the back
+/// buffer's, as [`aspect_viewport`] already undoes the window's stretch of it. A 16:9 picture
+/// on a 21:9 output made at the display's size (`LARP_DISPLAY_SIZE`) was stretched across it.
+fn fit_aspect(vp: D3D12_VIEWPORT, src: [u64; 2], shown: f32) -> D3D12_VIEWPORT {
+    if src[0] == 0 || src[1] == 0 || vp.Width <= 0.0 || vp.Height <= 0.0 || shown <= 0.0 {
         return vp;
     }
     let src_ar = src[0] as f32 / src[1] as f32;
-    let vp_ar = vp.Width / vp.Height;
-    if (vp_ar - src_ar).abs() / src_ar < 0.01 {
+    if (shown - src_ar).abs() / src_ar < 0.01 {
         return vp;
     }
     let mut out = vp;
-    if vp_ar > src_ar {
-        out.Width = vp.Height * src_ar;
+    if shown > src_ar {
+        out.Width = vp.Width * (src_ar / shown);
         out.TopLeftX += (vp.Width - out.Width) * 0.5;
     } else {
-        out.Height = vp.Width / src_ar;
+        out.Height = vp.Height * (shown / src_ar);
         out.TopLeftY += (vp.Height - out.Height) * 0.5;
     }
     out
@@ -438,7 +438,7 @@ pub(crate) fn record(
             && (crate::hud_layout::active() || larp_core::NATIVE_OUTPUT.get() == Some(&(size[0], size[1])));
         if !placed && !stretch_asked() {
             let source = plane.GetDesc();
-            vp = fit_aspect(vp, [source.Width, u64::from(source.Height)]);
+            vp = fit_aspect(vp, [source.Width, u64::from(source.Height)], size[0] as f32 / size[1].max(1) as f32);
         }
         let whole = vp.TopLeftX <= 0.0 && vp.TopLeftY <= 0.0 && vp.Width >= size[0] as f32 && vp.Height >= size[1] as f32;
         if !blend && !whole {
@@ -464,17 +464,22 @@ mod tests {
     #[test]
     fn a_16_9_picture_on_a_21_9_output_keeps_its_aspect_with_bars() {
         // 1920x1080 drawn into a 3440x1440 back buffer: 2560x1440 in the middle.
-        let out = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [1920, 1080]);
-        assert_eq!((out.TopLeftX, out.TopLeftY, out.Width, out.Height), (440.0, 0.0, 2560.0, 1440.0));
+        let uw = 3440.0 / 1440.0;
+        let out = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [1920, 1080], uw);
+        assert!((out.TopLeftX - 440.0).abs() < 0.5 && (out.Width - 2560.0).abs() < 0.5, "{out:?}");
+        assert_eq!((out.TopLeftY, out.Height), (0.0, 1440.0));
         // A 21:9 picture there fills it; so does 16:9 into 16:9.
-        let same = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [2560, 1080]);
+        let same = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [3440, 1440], uw);
         assert_eq!((same.TopLeftX, same.Width), (0.0, 3440.0));
-        let same = fit_aspect(vp(0.0, 0.0, 2560.0, 1440.0), [1920, 1080]);
+        let same = fit_aspect(vp(0.0, 0.0, 2560.0, 1440.0), [1920, 1080], 16.0 / 9.0);
         assert_eq!((same.TopLeftX, same.Width), (0.0, 2560.0));
         // A 21:9 picture into 16:9: bars above and below.
-        let tall = fit_aspect(vp(0.0, 0.0, 1920.0, 1080.0), [2560, 1080]);
-        assert_eq!((tall.TopLeftX, tall.Width, tall.Height), (0.0, 1920.0, 810.0));
-        assert_eq!(tall.TopLeftY, 135.0);
+        let tall = fit_aspect(vp(0.0, 0.0, 1920.0, 1080.0), [2560, 1080], 16.0 / 9.0);
+        assert!((tall.Height - 810.0).abs() < 0.5 && (tall.TopLeftY - 135.0).abs() < 0.5, "{tall:?}");
+        // The window's own correction kept: inside a viewport already narrowed for the window,
+        // the bars are the same share of it as without.
+        let inner = fit_aspect(vp(0.0, 184.0, 3440.0, 1072.0), [1920, 1080], uw);
+        assert!((inner.Width / 3440.0 - 2560.0 / 3440.0).abs() < 0.001 && inner.Height == 1072.0, "{inner:?}");
     }
 
     #[test]
