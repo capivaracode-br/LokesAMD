@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -62,6 +62,7 @@ Check 'alias_reuse' 'off|on' 'off or on'
 Check 'stream_loan' 'off|on' 'off or on'
 Check 'audio_thread' 'off|on' 'off or on'
 Check 'nitidez' 'off|on|debug|0?\.\d+|1' 'off, on, debug or a strength from 0.1 to 1'
+Check 'nitidez_vetores' 'normal|invertido' 'normal or invertido'
 Check 'frame_generation_min' 'off|\d{1,2}' 'off or a frame rate (10 to 60)'
 Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
 Check 'trainer' 'off|on' 'off or on'
@@ -150,6 +151,7 @@ switch ($opt['nitidez']) {
     'debug' { $env:LARP_NITIDEZ = 'on'; $env:LARP_NITIDEZ_DEBUG = '1' }
     default { $env:LARP_NITIDEZ = $opt['nitidez'] }
 }
+if ($opt['nitidez_vetores'] -eq 'invertido') { $env:LARP_MVFG_OFF = 'mvflip' }
 if ($opt['frame_generation_min'] -ne 'off') { $env:LARP_FG_AUTO_MIN = $opt['frame_generation_min'] }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
