@@ -207,17 +207,18 @@ const DECODE_THREADS: usize = 4;
 /// to 75 % of real time. Decoded on threads of their own, by turns in one
 /// run, the sound kept 92 to 100 % of real time against 68 to 100 %, and the
 /// title never asked for a result
-/// still being decoded. Off by default until a run of this layer's shows it
-/// (credits in NOTICE).
+/// still being decoded. On by default since 1.7 (a player's radio stuttered
+/// while driving and stopped with it on); `LARP_AUDIO_DECODE_THREAD=0`
+/// keeps the commands on the mixer thread (credits in NOTICE).
 fn decode_thread() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("LARP_AUDIO_DECODE_THREAD").is_some_and(|v| v == "1");
+        let on = !std::env::var("LARP_AUDIO_DECODE_THREAD").is_ok_and(|v| v.trim() == "0");
         if on {
             tracing::info!(
                 threads = DECODE_THREADS,
                 "audio decoder: commands run on decoder threads of ours, not on the title's mixer thread \
-                 (LARP_AUDIO_DECODE_THREAD=1)"
+                 (LARP_AUDIO_DECODE_THREAD; =0 turns it off)"
             );
         }
         on
