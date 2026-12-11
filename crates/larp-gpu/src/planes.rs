@@ -330,9 +330,38 @@ fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     })
 }
 
-pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
+/// `LARP_STRETCH=1`: every picture stretched over the window, no bars.
+fn stretch_asked() -> bool {
     static STRETCH: OnceLock<bool> = OnceLock::new();
-    if *STRETCH.get_or_init(|| std::env::var("LARP_STRETCH").is_ok_and(|v| v.trim() == "1")) {
+    *STRETCH.get_or_init(|| std::env::var("LARP_STRETCH").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// `vp` narrowed to the aspect of a `src` (width, height) drawn into it, centred, with bars
+/// left and right (a wider viewport) or above and below (a taller one); `vp` itself when the
+/// two agree within 1%. A 16:9 picture on a 21:9 output made at the display's size
+/// (`LARP_DISPLAY_SIZE`) was stretched across it.
+fn fit_aspect(vp: D3D12_VIEWPORT, src: [u64; 2]) -> D3D12_VIEWPORT {
+    if src[0] == 0 || src[1] == 0 || vp.Width <= 0.0 || vp.Height <= 0.0 {
+        return vp;
+    }
+    let src_ar = src[0] as f32 / src[1] as f32;
+    let vp_ar = vp.Width / vp.Height;
+    if (vp_ar - src_ar).abs() / src_ar < 0.01 {
+        return vp;
+    }
+    let mut out = vp;
+    if vp_ar > src_ar {
+        out.Width = vp.Height * src_ar;
+        out.TopLeftX += (vp.Width - out.Width) * 0.5;
+    } else {
+        out.Height = vp.Width / src_ar;
+        out.TopLeftY += (vp.Height - out.Height) * 0.5;
+    }
+    out
+}
+
+pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
+    if stretch_asked() {
         return None;
     }
     let win = crate::host::shown_client_size()?;
@@ -402,7 +431,17 @@ pub(crate) fn record(
                 vp.Width = width;
             }
         }
-        if !blend && window_viewport.is_some() {
+        // A plane of another aspect than what it is drawn into keeps its own, with bars: the
+        // interface plane where the layer already places it (an ultrawide output's centred
+        // 16:9 just above, or the HUD layout's spread) is left as placed.
+        let placed = blend
+            && (crate::hud_layout::active() || larp_core::NATIVE_OUTPUT.get() == Some(&(size[0], size[1])));
+        if !placed && !stretch_asked() {
+            let source = plane.GetDesc();
+            vp = fit_aspect(vp, [source.Width, u64::from(source.Height)]);
+        }
+        let whole = vp.TopLeftX <= 0.0 && vp.TopLeftY <= 0.0 && vp.Width >= size[0] as f32 && vp.Height >= size[1] as f32;
+        if !blend && !whole {
             list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], None);
         }
         list.OMSetRenderTargets(1, Some(&target), false, None);
@@ -417,6 +456,26 @@ pub(crate) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn vp(x: f32, y: f32, w: f32, h: f32) -> D3D12_VIEWPORT {
+        D3D12_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 }
+    }
+
+    #[test]
+    fn a_16_9_picture_on_a_21_9_output_keeps_its_aspect_with_bars() {
+        // 1920x1080 drawn into a 3440x1440 back buffer: 2560x1440 in the middle.
+        let out = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [1920, 1080]);
+        assert_eq!((out.TopLeftX, out.TopLeftY, out.Width, out.Height), (440.0, 0.0, 2560.0, 1440.0));
+        // A 21:9 picture there fills it; so does 16:9 into 16:9.
+        let same = fit_aspect(vp(0.0, 0.0, 3440.0, 1440.0), [2560, 1080]);
+        assert_eq!((same.TopLeftX, same.Width), (0.0, 3440.0));
+        let same = fit_aspect(vp(0.0, 0.0, 2560.0, 1440.0), [1920, 1080]);
+        assert_eq!((same.TopLeftX, same.Width), (0.0, 2560.0));
+        // A 21:9 picture into 16:9: bars above and below.
+        let tall = fit_aspect(vp(0.0, 0.0, 1920.0, 1080.0), [2560, 1080]);
+        assert_eq!((tall.TopLeftX, tall.Width, tall.Height), (0.0, 1920.0, 810.0));
+        assert_eq!(tall.TopLeftY, 135.0);
+    }
 
     #[test]
     fn aspect_viewport_matches_16_9_and_letterboxes_16_10_and_21_9() {
