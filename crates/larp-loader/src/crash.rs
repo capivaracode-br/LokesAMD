@@ -524,6 +524,19 @@ fn access_violation_detail(
     format!(" ({kind} {:#x}: {})", p[1], memory_at(p[1]))
 }
 
+/// The last first-chance fault that was not a breakpoint (its report's first line), and when:
+/// the title's own crash handler ends in a breakpoint (`int3` at image+0x22106e0) after the
+/// fault it caught, and that breakpoint alone named nothing (#138, #145).
+static LAST_FAULT: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+/// How recent [`LAST_FAULT`] must be to be named under a breakpoint.
+const FAULT_BEFORE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The line naming the fault before a breakpoint, when there was one in the last [`FAULT_BEFORE`].
+fn fault_before(last: Option<&(String, std::time::Instant)>, now: std::time::Instant) -> Option<String> {
+    let (text, when) = last?;
+    (now.saturating_duration_since(*when) <= FAULT_BEFORE).then(|| format!("  the fault before it: {text}"))
+}
+
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
@@ -572,11 +585,21 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         text.push_str(&l);
         text.push('\n');
     };
-    line(format!(
-        "larp: {what} {:#010x} at {}{detail}",
-        code as u32,
-        locate(at)
-    ));
+    let head = format!("larp: {what} {:#010x} at {}{detail}", code as u32, locate(at));
+    if !to_file && code != EXCEPTION_BREAKPOINT {
+        *LAST_FAULT.lock().unwrap_or_else(|e| e.into_inner()) = Some((head.clone(), std::time::Instant::now()));
+    }
+    line(head);
+    // A breakpoint that ends the run after another fault (the title's crash handler): that fault.
+    if to_file
+        && code == EXCEPTION_BREAKPOINT
+        && let Some(l) = fault_before(
+            LAST_FAULT.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
+            std::time::Instant::now(),
+        )
+    {
+        line(l);
+    }
     // Said right under the address, where it is read first, and before the
     // frames: a fault while unwinding must not lose it.
     if to_file && let Some(lines) = known_end_lines(at) {
@@ -928,6 +951,18 @@ fn memory_at(address: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_breakpoint_names_the_fault_from_the_last_ten_seconds_only() {
+        let now = std::time::Instant::now();
+        let fault = ("larp: first-chance exception 0xc0000005 at image+0x4e7f1a9".to_owned(), now);
+        assert_eq!(
+            super::fault_before(Some(&fault), now + std::time::Duration::from_secs(3)).as_deref(),
+            Some("  the fault before it: larp: first-chance exception 0xc0000005 at image+0x4e7f1a9")
+        );
+        assert_eq!(super::fault_before(Some(&fault), now + std::time::Duration::from_secs(11)), None);
+        assert_eq!(super::fault_before(None, now), None);
+    }
 
     #[repr(C, align(8))]
     struct ThrowStorage([u8; 128]);
