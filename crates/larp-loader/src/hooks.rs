@@ -65,27 +65,27 @@ const KNOWN_ENDS: &[KnownEnd] = &[
     KnownEnd {
         rvas: &[0x3e42541],
         cause: "the game folder has no data\\ttdb\\graphics\\ttdb_graphics.ttpf (34,411,776 bytes), so the title's lookup in the graphics texture database fails as it enters the world",
-        what_helps: "restore that file from a complete game package, and check that game-dir.txt names the complete game folder",
+        what_helps: "restore that file from a complete game package, and check that the launcher's game folder is the complete one",
     },
     KnownEnd {
         rvas: &[0x247af2d],
         cause: "the title's check of its UI render-target pool, after `resolution` was set to an output size this build has no pool for",
-        what_helps: "delete the `resolution` line from data\\7952987A\\settings.ini, or pick one of the sizes F10 lists under Picture, Resolution",
+        what_helps: "set Resolution in the launcher back to the default, or pick one of the sizes it lists",
     },
     KnownEnd {
         rvas: &[0x2473e88],
         cause: "the title's render-target alias pool is full: the render targets it needs at one step (rax) are more than the pool holds (rcx)",
-        what_helps: "lower the render size (`upscaler_mode = quality` or `balanced`), or set the [untested] quality options in settings.ini back to `default`",
+        what_helps: "lower the render size (upscaler Quality or Balanced in the launcher), or turn Ultra quality off",
     },
     KnownEnd {
         rvas: &[0x2219650],
         cause: "when rdx and rdi are 0x882000: the Series S profile has no room for native 1920x1080 DLAA (`upscaler_mode = native`)",
-        what_helps: "set `upscaler_mode` to `quality` or `performance` in data\\7952987A\\settings.ini, or start with series-x.cmd",
+        what_helps: "pick an upscaler mode other than native (Quality or Performance) in the launcher, or play as Series X",
     },
     KnownEnd {
         rvas: &[0x2237178, 0x2237320],
         cause: "the title could not mount its packages: appdata0.rpf is missing, damaged or renamed, or game_scarlett_master.exe is not in the folder of the .rpf files",
-        what_helps: "keep game_scarlett_master.exe in the same folder as appdata0.rpf and the other .rpf files, then run configure.cmd again",
+        what_helps: "keep game_scarlett_master.exe in the same folder as appdata0.rpf and the other .rpf files, and choose that folder in the launcher",
     },
     KnownEnd {
         rvas: &[0x1ce6e13, 0x29defb1],
@@ -100,7 +100,7 @@ const KNOWN_ENDS: &[KnownEnd] = &[
     KnownEnd {
         rvas: &[0x2279daa],
         cause: "the title's own streaming deadlock check: it was paused for a scripted prestream while its stream pool was full, which happens when the pool's budget is far below what the title is sized for (6 GB and 8 GB cards, or a low `stream_budget`)",
-        what_helps: "set `stream_budget = default` in options.ini (never below the automatic value); on 6 GB and 8 GB cards start with series-s.cmd and lower Texture Detail in F10 instead",
+        what_helps: "set Streaming budget to Automatic in the launcher (never below it); on 6 GB and 8 GB cards play as Series S and lower Texture detail instead",
     },
     KnownEnd {
         rvas: &[0x2215c35, WATCHDOG_TRAP],
