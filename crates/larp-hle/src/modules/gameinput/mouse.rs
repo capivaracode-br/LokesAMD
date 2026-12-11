@@ -3499,6 +3499,42 @@ mod tests {
         assert_eq!(b.right_trigger_vk, 0);
     }
 
+    /// Focus rebound in the F10 menu over the Classic PC layout: whatever key it
+    /// goes to, that key presses LS + RS (a report: "focus moved off Caps Lock
+    /// does nothing").
+    #[test]
+    fn focus_rebound_over_the_classic_layout_presses_ls_and_rs() {
+        let mut failed = Vec::new();
+        for (name, vk, mb) in [
+            ("G", u8::from(b'G'), 0),
+            ("T", u8::from(b'T'), 0),
+            ("N", u8::from(b'N'), 0),
+            ("Q", u8::from(b'Q'), 0),
+            ("F", u8::from(b'F'), 0),
+            ("B", u8::from(b'B'), 0),
+            ("H", u8::from(b'H'), 0),
+            ("CTRL", 0x11, 0),
+            ("ALT", 0x12, 0),
+            ("F1", 0x70, 0),
+            ("Mouse4", 0, MB_X1),
+            ("Mouse5", 0, MB_X2),
+        ] {
+            let mut map: HashMap<String, String> = CLASSIC_PRESET.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect();
+            map.insert("focus".to_owned(), name.to_owned());
+            let b = build_bindings(&map);
+            let keys: Vec<KeyState> = if vk != 0 { vec![ks(vk)] } else { Vec::new() };
+            let got = eval_buttons(&b, &keys, mb, false, false, false);
+            if got & (LEFT_STICK | RIGHT_STICK) != LEFT_STICK | RIGHT_STICK {
+                failed.push(format!("{name}: {got:#x}"));
+            }
+            // Caps Lock no longer presses them.
+            if eval_buttons(&b, &[ks(0x14)], 0, false, false, false) & (LEFT_STICK | RIGHT_STICK) == LEFT_STICK | RIGHT_STICK {
+                failed.push(format!("{name}: Caps Lock still focuses"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
     #[test]
     fn focus_presses_ls_and_rs_and_mouse4_override_suppresses_default_lb() {
         // Default: CapsLock presses LS + RS, while Mouse4 keeps default LB.

@@ -83,7 +83,7 @@ const AXES: usize = 6;
 
 /// SDL's hints for a process that is not SDL's app, set before it starts
 /// (`SDL_hints.h`).
-const HINTS: [(&CStr, &CStr); 3] = [
+const HINTS: [(&CStr, &CStr); 4] = [
     // SDL would set the system timer to 1 ms for the process: the title's
     // timing would then differ with SDL3.dll there or not.
     (c"SDL_TIMER_RESOLUTION", c"0"),
@@ -93,6 +93,9 @@ const HINTS: [(&CStr, &CStr); 3] = [
     // The pads are read whatever window has focus, as XInput reads them;
     // focus is the layer's to judge (the keyboard's).
     (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1"),
+    // Nintendo Switch 2 pads (the Pro Controller, over USB) through SDL's own driver, whatever
+    // the default of the SDL3.dll found.
+    (c"SDL_JOYSTICK_HIDAPI_SWITCH2", c"1"),
 ];
 
 type Gamepad = *mut c_void;
