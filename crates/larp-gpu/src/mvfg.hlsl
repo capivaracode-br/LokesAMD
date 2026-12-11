@@ -505,20 +505,19 @@ bool near_edge(bool inA_, int2 q, float zP)
 // and motion; outImg the frame generated half-way between them (FSR's). t: the strength, 0 to 1; level: 1 tints
 // what was corrected red.
 //
-// A ghost is colour the generator put where neither real frame has it near: the trail of something that moved, a
-// double edge. Each generated pixel is (1) held inside the colours both real frames show around the places it came
-// from, half the motion back in B and half forward in A (the box a temporal filter keeps its history in), and
-// (2) where the motion cannot be trusted - the two real frames disagree there, or it is fast, as the ground near
-// the camera - taken towards B's texel carried half-way: one sharp image instead of two blended ones.
+// v2. A ghost is colour the generator put where neither real frame has it near: the trail of something that moved,
+// a double edge. The generated pixel p sits half-way: it came from p - m/2 in B and goes back to p + m/2 in A, with m
+// the motion of what is AT p at that time - found by a fixed point (m read again where the last guess says p came
+// from in B), not B's motion at p, which at a moving edge is the background's (v1's error: it pulled the background
+// over a character as the camera turned).
+//
+// Then only where that motion is trusted - the real frames agree at its two ends - (1) the pixel is held inside the
+// colours both real frames show there, and (2) if it is still far from their mean (a ghost the box could not catch),
+// taken towards that mean, which is one image where the motion is right. Where the motion is not trusted (a
+// disocclusion, a wrong vector), FSR's pixel is left as it is: Nitidez never makes it worse than FSR.
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
-[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
+float2 near_motion(int2 q)
 {
-    const int2 p = int2(id.xy);
-    if (p.x >= int(osz.x) || p.y >= int(osz.y))
-        return;
-    const float2 o2r = float2(rsz) / float2(osz);
-    const int2 q = int2((float2(p) + 0.5) * o2r);
-    // The motion of the nearest texel around: an edge moves with what is in front of it.
     float nearest = -1.0;
     float2 m = float2(0.0, 0.0);
     for (int y = -1; y <= 1; ++y)
@@ -534,34 +533,51 @@ float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
             }
         }
     }
-    m /= o2r; // render pixels to the picture's
-    const float2 inv = 1.0 / float2(osz);
+    return m;
+}
+[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
+{
+    const int2 p = int2(id.xy);
+    if (p.x >= int(osz.x) || p.y >= int(osz.y))
+        return;
+    const float2 o2r = float2(rsz) / float2(osz);
     const float2 c = float2(p) + 0.5;
+    // The motion of what is at p half-way, in the picture's pixels: three steps of the fixed point.
+    float2 m = near_motion(int2(c * o2r)) / o2r;
+    [unroll] for (int it = 0; it < 2; ++it)
+        m = near_motion(int2((c - 0.5 * m) * o2r)) / o2r;
+    const float2 inv = 1.0 / float2(osz);
     const float2 posB = c - 0.5 * m;
     const float2 posA = c + 0.5 * m;
-    float3 lo = float3(1e30, 1e30, 1e30);
-    float3 hi = float3(-1e30, -1e30, -1e30);
-    [unroll] for (int k = 0; k < 9; ++k)
-    {
-        const float2 off = float2(float(k % 3) - 1.0, float(k / 3) - 1.0);
-        const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
-        const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
-        lo = min(lo, min(a, b));
-        hi = max(hi, max(a, b));
-    }
-    const float4 g = outImg[p];
-    const float3 boxed = clamp(g.rgb, lo, hi);
     const float3 a0 = frameA.SampleLevel(linearClamp, posA * inv, 0.0).rgb;
     const float3 b0 = frameB.SampleLevel(linearClamp, posB * inv, 0.0).rgb;
     const float la = lum(a0), lb = lum(b0);
-    const float disagree = abs(la - lb) / max(max(la, lb), 1e-3);
-    const float speed = length(m);
-    const float w = saturate(t) * saturate(max((disagree - 0.1) * 2.0, (speed - 6.0) / 40.0));
-    float3 o = lerp(lerp(g.rgb, boxed, saturate(t * 2.0)), b0, w);
+    const float scale = max(max(la, lb), 1e-3);
+    const float trust = 1.0 - saturate((abs(la - lb) / scale - 0.04) * 6.0);
+    const float4 g = outImg[p];
+    float3 o = g.rgb;
+    if (trust > 0.0)
+    {
+        float3 lo = min(a0, b0), hi = max(a0, b0);
+        [unroll] for (int nb = 0; nb < 8; ++nb)
+        {
+            const float2 off = float2(nb < 3 ? float(nb) - 1.0 : nb == 3 ? -1.0 : nb == 4 ? 1.0 : float(nb) - 6.0, nb < 3 ? -1.0 : nb < 5 ? 0.0 : 1.0);
+            const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
+            const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
+            lo = min(lo, min(a, b));
+            hi = max(hi, max(a, b));
+        }
+        const float str = saturate(t) * trust;
+        o = lerp(g.rgb, clamp(g.rgb, lo, hi), str);
+        const float3 mean = 0.5 * (a0 + b0);
+        const float ghost = saturate((abs(lum(o) - lum(mean)) / max(max(lum(o), lum(mean)), 1e-3) - 0.08) * 4.0);
+        o = lerp(o, mean, str * ghost);
+    }
     if (level != 0u)
     {
-        const float clamped = any(abs(boxed - g.rgb) > 1e-4) ? 0.5 : 0.0;
-        o = lerp(o, float3(max(hi.r, 1.0), 0.0, 0.0), max(w, clamped));
+        // Red in proportion to the change, half over the picture, so the picture stays readable.
+        const float changed = saturate(abs(lum(o) - lum(g.rgb)) / max(lum(g.rgb), 0.02) * 4.0);
+        o = lerp(o, float3(max(lum(o), 0.5), 0.0, 0.0), 0.5 * changed);
     }
     outImg[p] = float4(o, g.a);
 }
