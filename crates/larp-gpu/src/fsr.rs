@@ -462,6 +462,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 };
             }
             crate::cardzones::own(list, card_name(runtime.library));
+            crate::vrs::full_rate(&list.list);
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
@@ -474,6 +475,18 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             // SAFETY: the runtime's context, an open host list and live
             // host resources.
             result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            // Lokes VRS: the next frame's shading rate map from this frame's picture and motion (`crate::vrs`).
+            if let (Some(colour), Some(vectors)) = (host[0].as_ref(), host[2].as_ref()) {
+                crate::vrs::dispatched(
+                    &list.list,
+                    colour,
+                    vectors,
+                    title.render,
+                    title.vectors_scale,
+                    ctx_flags & DISPLAY_RESOLUTION_MV != 0,
+                    title.upscale,
+                );
+            }
         } else {
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);

@@ -2697,6 +2697,7 @@ impl State {
         self.targets.clear();
         let mut rtvs = std::mem::take(&mut self.scratch.rtvs);
         rtvs.clear();
+        let mut first_size = (0u64, 0u32);
         for record in &self.target_views {
             let Some(texture) = crate::resource::host_resource(record.resource) else {
                 // A typed null view (or a target without a host copy) still
@@ -2713,6 +2714,11 @@ impl State {
                 }
                 continue;
             };
+            if self.targets.is_empty() && crate::vrs::wanted() {
+                // SAFETY: a live host texture.
+                let desc = unsafe { texture.GetDesc() };
+                first_size = (desc.Width, desc.Height);
+            }
             self.targets.push(record.resource as usize);
             #[cfg(feature = "diagnostics")]
             crate::capture::note_target(record.resource);
@@ -2739,6 +2745,8 @@ impl State {
             )
         };
         self.scratch.rtvs = rtvs;
+        // Lokes VRS: the shading rate map for draws into targets of the render size (`crate::vrs`).
+        crate::vrs::apply(&list.list, first_size.0, first_size.1);
     }
 
     /// The bound targets for a zone's name (`crate::cardzones`): the size

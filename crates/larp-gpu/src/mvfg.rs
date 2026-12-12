@@ -57,7 +57,8 @@ const UP: usize = 5;
 const RESOLVE: usize = 6;
 const INTERFACE: usize = 7;
 const NITIDEZ: usize = 8;
-const PASSES: usize = 9;
+const VRS_MAP: usize = 9;
+const PASSES: usize = 10;
 
 // The shader's flags.
 const F_DEPTH_INVERTED: u32 = 1;
@@ -828,5 +829,79 @@ pub(crate) fn nitidez(list: &ID3D12GraphicsCommandList, f: &NitidezFrame) -> Res
         ]);
     }
     history.valid = true;
+    Ok(())
+}
+
+/// Records the Lokes VRS map (pass 9) into `rates` (R8_UINT, one texel per tile of `tile` render pixels, in the state
+/// of unordered access): from `picture` (the title's picture before its upscaler) and `vectors` (its motion), both in
+/// the state of a shader's read outside the pixel stage. `thresholds`: 1 on, 2 forte. Err: what failed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn vrs_map(
+    list: &ID3D12GraphicsCommandList,
+    picture: &ID3D12Resource,
+    vectors: &ID3D12Resource,
+    rates: &ID3D12Resource,
+    render: [u32; 2],
+    vectors_size: [u32; 2],
+    vectors_scale: [f32; 2],
+    tile: u32,
+    thresholds: f32,
+) -> Result<(), String> {
+    let host = crate::host::host().ok_or("no host device")?;
+    let device = &host.device;
+    let shared = shared(device)?;
+    let constants = Constants {
+        rsz: render,
+        rsz_a: [vectors_size[0].max(1), vectors_size[1].max(1)],
+        osz: render,
+        vscale: vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
+        vscale_a: [1.0, 1.0],
+        t: thresholds,
+        level: tile,
+        flags: switches() & 256,
+        near: 0.1,
+        far: 1e7,
+        pad: 0,
+    };
+    let format_of = |r: &ID3D12Resource| {
+        // SAFETY: a live resource.
+        unsafe { r.GetDesc() }.Format
+    };
+    let srv = |resource: &ID3D12Resource, at: D3D12_CPU_DESCRIPTOR_HANDLE| {
+        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: read_format(format_of(resource)),
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+            },
+        };
+        // SAFETY: a live resource and a slot of our heap.
+        unsafe { device.CreateShaderResourceView(resource, Some(&desc), at) };
+    };
+    let slot = shared.next.fetch_add(1, Relaxed) % TABLES * TABLE;
+    let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: shared.cpu + ((slot + at) * shared.step) as usize };
+    for at in [0, 1, 2, 4] {
+        srv(picture, cpu(at));
+    }
+    srv(vectors, cpu(3));
+    srv(vectors, cpu(5));
+    let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: DXGI_FORMAT_R8_UINT,
+        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+    };
+    // SAFETY: a live resource and a slot of our heap.
+    unsafe { device.CreateUnorderedAccessView(rates, None::<&ID3D12Resource>, Some(&uav), cpu(15)) };
+    let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: shared.gpu + u64::from(slot * shared.step) };
+    // SAFETY: an open list; our heap, root signature and pipeline, live for the run; the table written above.
+    unsafe {
+        list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
+        list.SetComputeRootSignature(&shared.root);
+        list.SetPipelineState(&shared.pipelines[VRS_MAP]);
+        list.SetComputeRoot32BitConstants(0, CONSTANTS, (&constants as *const Constants).cast(), 0);
+        list.SetComputeRootDescriptorTable(1, table);
+        list.Dispatch(render[0].div_ceil(tile), render[1].div_ceil(tile), 1);
+    }
     Ok(())
 }

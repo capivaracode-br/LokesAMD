@@ -10,7 +10,8 @@
 // 2 scatter keys (B's texels to time t, 2x2 footprint, the nearest wins), 3 scatter motion (the winners),
 // 4 pyramid down (farthest valid child), 5 pyramid up (holes take the parent), 6 resolve at the picture's size;
 // 7 the title's interface put back over a frame generated from pictures without it (crate::mvfg::interface);
-// 8 Nitidez, Lokes' anti-ghosting over a frame another generator made (crate::mvfg::nitidez).
+// 8 Nitidez, Lokes' anti-ghosting over a frame another generator made (crate::mvfg::nitidez);
+// 9 Lokes' shading rate map from the title's picture and motion (crate::vrs).
 
 cbuffer Constants : register(b0)
 {
@@ -45,10 +46,14 @@ Texture2D<float4> depthB : register(t2);
 Texture2D<float4> mvB : register(t3);
 Texture2D<float4> depthA : register(t4);
 Texture2D<float4> mvA : register(t5);
+#if PASS != 9
 RWTexture2D<float4> dil : register(u0);
 RWBuffer<uint> keys : register(u1);
 RWTexture2D<float4> lvl[7] : register(u2);
 RWTexture2D<float4> outImg : register(u9);
+#else
+RWTexture2D<uint> rateImg : register(u9); // pass 9's shading rate image (R8_UINT)
+#endif
 SamplerState linearClamp : register(s0);
 
 float rz_of(float d) { return (flags & F_DEPTH_INVERTED) != 0u ? d : 1.0 - d; }
@@ -580,5 +585,58 @@ float2 near_motion(int2 q)
         o = lerp(o, float3(max(lum(o), 0.5), 0.0, 0.0), 0.5 * changed);
     }
     outImg[p] = float4(o, g.a);
+}
+#elif PASS == 9 // ---------------- Lokes VRS: the shading rate image of the next frame ----------------
+// (crate::vrs) One group per tile of the image (level: the tile's side in render pixels, 8 or 16). frameB is the
+// title's picture before its upscaler, mvB its motion (rszA: the motion's size, it may be the output's); t: the
+// thresholds' scale (1 on, 2 forte). A tile is shaded once per 2x2 pixels where nothing in it would show the
+// difference: its colours all but even (the sky, a smooth wall, a dark corner), or what is in it moving fast enough
+// that the title's motion blur and the eye smear it anyway. Everywhere else, once per pixel.
+groupshared float gsLo[64];
+groupshared float gsHi[64];
+groupshared float gsSp[64];
+[numthreads(8, 8, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    const uint side = max(level, 8u);
+    const uint stp = side / 8u;
+    const float2 m2v = float2(rszA) / float2(rsz);
+    float lo = 1e30, hi = -1e30, sp = 0.0;
+    for (uint y = 0; y < stp; ++y)
+    {
+        for (uint x = 0; x < stp; ++x)
+        {
+            const int2 q = int2(gid.xy * side + tid.xy * stp + uint2(x, y));
+            if (q.x < int(rsz.x) && q.y < int(rsz.y))
+            {
+                const float3 c = max(frameB.Load(int3(q, 0)).rgb, 0.0);
+                const float l = log2(1.0 + 8.0 * dot(c, float3(0.2126, 0.7152, 0.0722)));
+                lo = min(lo, l);
+                hi = max(hi, l);
+                const int2 qv = clamp(int2(float2(q) * m2v), int2(0, 0), int2(rszA) - 1);
+                sp = max(sp, length(mvB.Load(int3(qv, 0)).xy * vscale / m2v));
+            }
+        }
+    }
+    gsLo[gi] = lo;
+    gsHi[gi] = hi;
+    gsSp[gi] = sp;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint r = 32u; r > 0u; r >>= 1u)
+    {
+        if (gi < r)
+        {
+            gsLo[gi] = min(gsLo[gi], gsLo[gi + r]);
+            gsHi[gi] = max(gsHi[gi], gsHi[gi + r]);
+            gsSp[gi] = max(gsSp[gi], gsSp[gi + r]);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi == 0u)
+    {
+        const float contrast = gsHi[0] - gsLo[0];
+        const float speed = gsSp[0];
+        const bool coarse = contrast < 0.035 * t || speed > 28.0 / t;
+        rateImg[gid.xy] = coarse ? 0x5u : 0x0u; // D3D12_SHADING_RATE_2X2 : _1X1
+    }
 }
 #endif

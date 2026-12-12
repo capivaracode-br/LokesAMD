@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -63,6 +63,9 @@ Check 'stream_loan' 'off|on' 'off or on'
 Check 'audio_thread' 'off|on' 'off or on'
 Check 'nitidez' 'off|on|debug|0?\.\d+|1' 'off, on, debug or a strength from 0.1 to 1'
 Check 'nitidez_vetores' 'normal|invertido' 'normal or invertido'
+Check 'vrs' 'off|on|forte' 'off, on or forte'
+Check 'resolucao_dinamica' 'off|\d{2}' 'off or a frame rate (15 to 60)'
+Check 'raio_x' 'off|on' 'off or on'
 Check 'frame_generation_min' 'off|\d{1,2}' 'off or a frame rate (10 to 60)'
 Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
 Check 'trainer' 'off|on' 'off or on'
@@ -152,6 +155,10 @@ switch ($opt['nitidez']) {
     default { $env:LARP_NITIDEZ = $opt['nitidez'] }
 }
 if ($opt['nitidez_vetores'] -eq 'invertido') { $env:LARP_MVFG_OFF = 'mvflip' }
+# Tecnologias do Lokes: VRS (sombreamento variavel), resolucao dinamica, Raio-X (tempo de cada etapa na placa).
+if ($opt['vrs'] -ne 'off') { $env:LARP_VRS = $opt['vrs'] }
+if ($opt['resolucao_dinamica'] -ne 'off') { $env:LARP_DRS = $opt['resolucao_dinamica'] }
+if ($opt['raio_x'] -eq 'on') { $env:LARP_CARD_TIMES = '1' }
 if ($opt['frame_generation_min'] -ne 'off') { $env:LARP_FG_AUTO_MIN = $opt['frame_generation_min'] }
 if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
@@ -215,7 +222,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "Lokes - port AMD do larp (creditos em CREDITOS.txt)"
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
-Write-Host "Nitidez (anti-ghosting): $($opt['nitidez'])"
+Write-Host "Nitidez (anti-ghosting): $($opt['nitidez']); VRS: $($opt['vrs']); resolucao dinamica: $($opt['resolucao_dinamica']); Raio-X: $($opt['raio_x'])"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 if ($vramGB -gt 0) { Write-Host "VRAM: $vramGB GB, mips guardados: $($opt['kept_mips_mb']) MB" }
 Write-Host "perfil grafico: $($opt['perfil_grafico'])"
