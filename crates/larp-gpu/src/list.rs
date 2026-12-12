@@ -1612,6 +1612,7 @@ fn read_back(
 /// What a copy of flattened `subresource` of a title-managed texture needs
 /// from the barriers, by the subresource's current host layout (`None` where
 /// the lookup found no such subresource).
+#[allow(dead_code)] // clancy de3a534's helper; our copy_into_block transitions through `uses`
 enum CopyBracket {
     /// `subresource` names no subresource of the texture: no copy is
     /// recorded.
@@ -1622,6 +1623,7 @@ enum CopyBracket {
     Around(u32),
 }
 
+#[allow(dead_code)]
 fn copy_bracket(layout: Option<u32>) -> CopyBracket {
     match layout {
         None => CopyBracket::Invalid,

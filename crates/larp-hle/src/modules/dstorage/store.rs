@@ -494,11 +494,7 @@ fn write(store: &Store, mut files: Files) {
             }
         };
         let len = (RECORD_HEAD + entry.path.len() + entry.bytes.0.len()) as u64;
-        if !room.allows(files.data_end, len, || {
-            // Our disk_free answers u64::MAX where Windows could not say.
-            let free = crate::modules::storage::disk_free(&dir);
-            (free != u64::MAX).then_some(free)
-        }) {
+        if !room.allows(files.data_end, len, || crate::modules::storage::disk_free(&dir)) {
             if !FULL.swap(true, Relaxed) {
                 tracing::warn!(
                     dir = %dir.display(),
