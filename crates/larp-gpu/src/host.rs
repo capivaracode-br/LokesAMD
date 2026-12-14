@@ -876,6 +876,8 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
+    // The commit headroom, with the low-RAM mode on, before what it shortens.
+    crate::lowram::look();
     crate::shadow::let_go_idle();
     crate::heaps::trim_idle_card_spare();
     let finished = finished();
@@ -2054,6 +2056,9 @@ pub(crate) fn host() -> Option<&'static Host> {
 
     HOST.get_or_init(|| match create() {
         Ok(host) => {
+            // Said once at the start: whether the layer keeps less on a PC
+            // with little memory (`crate::lowram`).
+            crate::lowram::on();
             require_ray_queries(&host.device);
             Some(host)
         }
