@@ -1978,15 +1978,37 @@ fn refresh_root_srv(list: &HostList, shadow: &std::sync::Arc<crate::shadow::Shad
     shadow.refresh(list, address, len, Ask::sizeless(Who::RootSrv));
 }
 
-/// Binds host address `gpu` as the root SRV at `param`, or with none the
-/// buffer of zeros (`crate::shadow::zeros`): what a null view reads. False
-/// if there is nothing to bind.
-fn root_srv_at(sent: &mut Sent, list: &HostList, gpu: Option<u64>, param: u32, compute: bool) -> bool {
+/// Binds host address `gpu` as the root view of kind `kind` (a shader
+/// resource or a constant buffer view) at `param`, or with none the buffer
+/// of zeros (`crate::shadow::zeros`): what a null view reads. A root view
+/// left unbound is undefined on the host, and a shader that reads one
+/// reads whatever the slot last held, or faults. False if there is
+/// nothing to bind (the draw is dropped).
+fn root_view_at(sent: &mut Sent, list: &HostList, kind: Arg, gpu: Option<u64>, param: u32, compute: bool) -> bool {
     let Some(gpu) = gpu.or_else(crate::shadow::zeros) else {
         return false;
     };
     // SAFETY: an open list; the address is in a buffer the list holds, or
     // in the buffer of zeros, which lives as long as the process.
+    unsafe { sent.set(list, compute, param, kind, gpu) };
+    true
+}
+
+/// The bytes of a vertex or index view of `size` bytes that its host copy
+/// has, `left` bytes from the view's address to the copy's end: a view
+/// longer than its buffer is invalid on the host.
+fn backed_view_bytes(size: u32, left: u64) -> u32 {
+    u32::try_from(left).map_or(size, |left| size.min(left))
+}
+
+/// Binds the buffer of zeros of a view heap's tables at `param`
+/// (`crate::shadow::heap_table_zeros`), for a shader that picks buffers by
+/// view heap slot while no view heap is set. False if it could not be made.
+fn heap_table_zeros_at(sent: &mut Sent, list: &HostList, param: u32, compute: bool) -> bool {
+    let Some(gpu) = crate::shadow::heap_table_zeros() else {
+        return false;
+    };
+    // SAFETY: an open list; the buffer lives as long as the process.
     unsafe { sent.set(list, compute, param, Arg::Srv, gpu) };
     true
 }
@@ -3093,13 +3115,22 @@ impl State {
                     whole = false;
                     continue;
                 };
-                shadow.refresh(list, v.address, u64::from(v.size), Ask::sized(Who::Vertex, u64::from(v.size)));
+                let size = backed_view_bytes(v.size, shadow.left(v.address));
+                if size == 0 {
+                    once!("vertex buffer view: left unbound, its host copy has no bytes at its address");
+                    whole = false;
+                    continue;
+                }
+                if size < v.size {
+                    once!("vertex buffer view: cut to the bytes its host copy has");
+                }
+                shadow.refresh(list, v.address, u64::from(size), Ask::sized(Who::Vertex, u64::from(size)));
                 *view = D3D12_VERTEX_BUFFER_VIEW {
                     BufferLocation: shadow.gpu(v.address),
-                    SizeInBytes: v.size,
+                    SizeInBytes: size,
                     StrideInBytes: v.stride,
                 };
-                self.input_copies.push((false, shadow, v.address, u64::from(v.size)));
+                self.input_copies.push((false, shadow, v.address, u64::from(size)));
             }
             // SAFETY: an open list; the views name live host buffers.
             unsafe {
@@ -3118,15 +3149,27 @@ impl State {
             let Some(shadow) = self.memo.find(v.address, u64::from(v.size), Asker::Index) else {
                 return false;
             };
-            shadow.refresh(list, v.address, u64::from(v.size), Ask::sized(Who::Index, u64::from(v.size)));
+            // No bytes behind the address: the draw is dropped, whatever
+            // size the title set (with a size of 0 too, the copy's end is
+            // before the address).
+            let left = shadow.left(v.address);
+            if left == 0 {
+                once!("index buffer view: dropped the draw, its host copy has no bytes at its address");
+                return false;
+            }
+            let size = backed_view_bytes(v.size, left);
+            if size < v.size {
+                once!("index buffer view: cut to the bytes its host copy has");
+            }
+            shadow.refresh(list, v.address, u64::from(size), Ask::sized(Who::Index, u64::from(size)));
             let view = D3D12_INDEX_BUFFER_VIEW {
                 BufferLocation: shadow.gpu(v.address),
-                SizeInBytes: v.size,
+                SizeInBytes: size,
                 Format: DXGI_FORMAT(v.format as i32),
             };
             // SAFETY: an open list; the view names a live host buffer.
             unsafe { l.IASetIndexBuffer(Some(&view)) };
-            self.input_copies.push((true, shadow, v.address, u64::from(v.size)));
+            self.input_copies.push((true, shadow, v.address, u64::from(size)));
             self.input_index = Some(index_key);
         }
         true
@@ -3415,7 +3458,12 @@ impl State {
                             // SAFETY: an open list; the table lives as long
                             // as the heap the list holds.
                             Some(gpu) => unsafe { self.sent.set(list, compute, param, Arg::Srv, gpu) },
-                            None => once!("view heap: a shader picks buffers from one that is not set"),
+                            None => {
+                                once!("view heap: a shader picks buffers from one that is not set");
+                                if !heap_table_zeros_at(&mut self.sent, list, param, compute) {
+                                    return false;
+                                }
+                            }
                         }
                         continue;
                     }
@@ -3426,7 +3474,12 @@ impl State {
                         match self.view_shifts(list) {
                             // SAFETY: an open list; the list holds the table.
                             Some(gpu) => unsafe { self.sent.set(list, compute, param, Arg::Srv, gpu) },
-                            None => once!("view heap: a shader reads buffers through one that is not set"),
+                            None => {
+                                once!("view heap: a shader reads buffers through one that is not set");
+                                if !heap_table_zeros_at(&mut self.sent, list, param, compute) {
+                                    return false;
+                                }
+                            }
                         }
                         continue;
                     }
@@ -3434,7 +3487,8 @@ impl State {
                     else {
                         once!(slot, "root view: a shader reads one the title did not set");
                         // A root view left unset is undefined: zeros.
-                        if srv && !root_srv_at(&mut self.sent, list, None, param, compute) {
+                        let kind = if srv { Arg::Srv } else { Arg::Cbv };
+                        if !root_view_at(&mut self.sent, list, kind, None, param, compute) {
                             return false;
                         }
                         continue;
@@ -3444,7 +3498,7 @@ impl State {
                         crate::nullviews::clear();
                         // The shader adds the bytes a raw view begins early by.
                         let gpu = self.root_srv(list, address, size, plan.biased(slot));
-                        if !root_srv_at(&mut self.sent, list, gpu, param, compute) {
+                        if !root_view_at(&mut self.sent, list, Arg::Srv, gpu, param, compute) {
                             return false;
                         }
                         #[cfg(feature = "diagnostics")]
@@ -3457,11 +3511,15 @@ impl State {
                         .upload_view(list, address)
                         .map(|(_, _, gpu, _)| gpu)
                         .filter(|gpu| gpu % 256 == 0);
-                    let Some(gpu) = block.or_else(|| root_view(list, &mut self.memo, address, size)) else {
-                        continue;
-                    };
-                    // SAFETY: an open list; the address is in live memory.
-                    unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                    // One no host copy backs reads zeros, not what the slot
+                    // last held.
+                    let gpu = block.or_else(|| root_view(list, &mut self.memo, address, size));
+                    if gpu.is_none() {
+                        once!(slot, "root view: a constant buffer view reads memory with no host copy");
+                    }
+                    if !root_view_at(&mut self.sent, list, Arg::Cbv, gpu, param, compute) {
+                        return false;
+                    }
                 }
             }
             for &(slot, param) in &stage.root_uavs {
@@ -3602,7 +3660,7 @@ impl State {
     }
 
     /// The host address a root SRV at `address` is bound at
-    /// ([`root_srv_at`]): of its bytes in a block the list handed out
+    /// ([`root_view_at`]): of its bytes in a block the list handed out
     /// (`UploadBlock`: the block's bytes in this host list's upload memory,
     /// no copy of title memory, nothing to bring up to date), or in the
     /// title buffer's host copy, brought up to date and held by the list
@@ -6599,17 +6657,19 @@ impl State {
             // A piece's address is not memory: its system copy is read
             // (`crate::pieces`).
             let address = from;
-            let from = crate::pieces::readable(from, rects * 3 * stride, crate::pieces::Reader::Rects);
+            let (from, piece) = crate::pieces::readable_live(from, rects * 3 * stride, crate::pieces::Reader::Rects);
             // No live piece behind a piece's address: nothing to read.
             if crate::pieces::holds(from, 1) {
                 once!(slot, "rectangles: vertices at a piece's address with no piece, not drawn");
                 return false;
             }
             // A piece's system copy lies in the streaming allocator's arena,
-            // whose blocks' pages are decommitted at their release
-            // (`crate::pager`), which nothing orders with the submission
-            // that reads them.
-            let system_copy = from != address;
+            // whose blocks' pages are decommitted or handed to another owner
+            // at their release (`crate::pager`), which nothing orders with the
+            // submission that reads them: the read checks that the piece is
+            // still the one looked up, and holds its release off while it
+            // copies (`crate::pieces::LivePiece::read`).
+            let system_copy = piece.filter(|_| from != address);
             let (from, to, stride) = (from as usize, to as usize, stride as usize);
             let n = rects as usize;
             list.defer_host_read(from as *const u8, n * 3 * stride, move || {
@@ -6619,14 +6679,20 @@ impl State {
                 let _mapped = crate::watch::title_memory_reading(from, n * 3 * stride);
                 // SAFETY: the scratch memory is the list's.
                 let dst = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n * 6 * stride) };
-                if system_copy {
-                    // A piece's system copy may be gone by now: copied with
-                    // a read that fails instead of faulting. Gone, the
-                    // vertices are zeros: every vertex the same, triangles
-                    // of no area, nothing drawn (but by a vertex shader
-                    // that places vertices by `SV_VertexID`).
+                if let Some(piece) = system_copy {
+                    // A piece's system copy may be gone by now, or the memory
+                    // another owner's: released or made again, it is not read,
+                    // and still live it is copied with a read that fails
+                    // instead of faulting. Not read, the vertices are zeros:
+                    // every vertex the same, triangles of no area, nothing
+                    // drawn (but by a vertex shader that places vertices by
+                    // `SV_VertexID`).
                     let mut src = vec![0u8; n * 3 * stride];
-                    if crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), src.len()) {
+                    let len = src.len();
+                    let copied = piece.read(from, len, || {
+                        crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), len)
+                    });
+                    if copied == Some(true) {
                         crate::primitive::expand_rects(&src, dst, stride, &elements);
                     } else {
                         dst.fill(0);

@@ -4146,22 +4146,78 @@ pub(crate) fn in_null_page(address: u64) -> bool {
     address < NULL_PAGE
 }
 
-/// A buffer of zeros of 64 KiB, made once, that nothing writes: what a
-/// root view at a null address reads ([`NULL_PAGE`]). Its GPU address,
-/// or `None` if it could not be made.
+/// A host buffer of zeros that nothing writes, made at the first ask that
+/// can make it. A make that fails (the card's memory full) is not kept for
+/// the process: the next frame asks again. Every draw of a frame may ask,
+/// so a failed frame is not asked again.
+struct ZeroBuffer {
+    made: std::sync::OnceLock<(ID3D12Resource, u64)>,
+    /// The frame a make last failed in, plus one (0: none failed).
+    failed_in: AtomicU64,
+}
+
+impl ZeroBuffer {
+    const fn new() -> Self {
+        Self { made: std::sync::OnceLock::new(), failed_in: AtomicU64::new(0) }
+    }
+
+    /// The buffer's GPU address, `make` called where there is none yet and
+    /// none failed this `frame`.
+    fn address(&self, frame: u64, make: impl FnOnce() -> Option<(ID3D12Resource, u64)>) -> Option<u64> {
+        if let Some(made) = self.made.get() {
+            return Some(made.1);
+        }
+        if self.failed_in.load(Ordering::Relaxed) == frame.wrapping_add(1) {
+            return None;
+        }
+        match make() {
+            // Two asks that race may both make one; the second is dropped.
+            Some(made) => Some(self.made.get_or_init(|| made).1),
+            None => {
+                self.failed_in.store(frame.wrapping_add(1), Ordering::Relaxed);
+                None
+            }
+        }
+    }
+}
+
+/// A committed buffer of `bytes` in `pool` (committed memory starts
+/// zeroed), named `name`, and its GPU address.
+fn zeroed_buffer(bytes: u64, pool: crate::hostmem::Pool, name: &'static str) -> Option<(ID3D12Resource, u64)> {
+    let (buffer, _) = host()?.shared_buffer(pool, bytes)?;
+    crate::host::name(&buffer, || name.into());
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    Some((buffer, gpu))
+}
+
+/// A buffer of zeros of 64 KiB ([`ZeroBuffer`]): what a root view at a
+/// null address reads ([`NULL_PAGE`]), and what a root view the title did
+/// not set or that no host copy backs reads in its place (64 KiB is the
+/// most a constant buffer view reaches). Its GPU address, or `None` if it
+/// could not be made.
 pub(crate) fn zeros() -> Option<u64> {
-    static ZEROS: std::sync::OnceLock<Option<(ID3D12Resource, u64)>> = std::sync::OnceLock::new();
-    ZEROS
-        .get_or_init(|| {
-            // A committed resource starts zeroed.
-            let (buffer, _) = host()?.shared_buffer(crate::hostmem::Pool::Copies, NULL_PAGE)?;
-            crate::host::name(&buffer, || "zeros for views at a null address".into());
-            // SAFETY: a live buffer.
-            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-            Some((buffer, gpu))
-        })
-        .as_ref()
-        .map(|z| z.1)
+    static ZEROS: ZeroBuffer = ZeroBuffer::new();
+    ZEROS.address(crate::frame::current(), || {
+        zeroed_buffer(NULL_PAGE, crate::hostmem::Pool::Copies, "zeros for views at a null address")
+    })
+}
+
+/// The bytes of a table a shader indexes by view heap slot
+/// (`larp_shader::emit::SLOT_STRIDES`, `SLOT_SHIFTS`): a dword for each
+/// slot it can name.
+const HEAP_TABLE_BYTES: u64 = larp_shader::emit::SLOT_STRIDES_COUNT as u64 * 4;
+
+/// A buffer of [`HEAP_TABLE_BYTES`] zeros ([`ZeroBuffer`]): the stride and
+/// shift tables a shader that picks buffers by view heap slot reads when
+/// no view heap is bound. A root view has no size, so the 64 KiB of
+/// [`zeros`] would be read past its end. Its GPU address, or `None` if it
+/// could not be made.
+pub(crate) fn heap_table_zeros() -> Option<u64> {
+    static ZEROS: ZeroBuffer = ZeroBuffer::new();
+    ZEROS.address(crate::frame::current(), || {
+        zeroed_buffer(HEAP_TABLE_BYTES, crate::hostmem::Pool::Bind, "zeros for the tables of an unset view heap")
+    })
 }
 
 /// Diagnostics: asks in the first 64 KiB outside any buffer, by where in
@@ -5007,6 +5063,19 @@ pub(crate) fn near(va: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A failed make is not asked again in its frame, and is asked again
+    /// in the next.
+    #[test]
+    fn a_buffer_of_zeros_that_failed_is_made_again_the_next_frame() {
+        let zeros = ZeroBuffer::new();
+        let mut makes = 0;
+        assert_eq!(zeros.address(7, || { makes += 1; None }), None);
+        assert_eq!(zeros.address(7, || { makes += 1; None }), None);
+        assert_eq!(makes, 1);
+        assert_eq!(zeros.address(8, || { makes += 1; None }), None);
+        assert_eq!(makes, 2);
+        assert_eq!(HEAP_TABLE_BYTES, 8 << 20);
+    }
 
     #[test]
     fn snapshot_pool_caps_at_kept_and_rejects_oversized_single_buffers() {
