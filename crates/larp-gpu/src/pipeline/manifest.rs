@@ -49,8 +49,9 @@ const RECORD: usize = 32;
 const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
-/// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 13] = [
+/// runtime knobs, scripted input (a path that a test harness gives each
+/// run), logging and this switch itself.
+const RUNTIME_ONLY: [&str; 59] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -64,6 +65,85 @@ const RUNTIME_ONLY: [&str; 13] = [
     "LARP_LOG",
     "LARP_CARD_TIMES",
     "LARP_WARM_MANIFEST",
+    // The title's recording-thread count (`apps/clancy` `subrender`): it does
+    // not reach a pipeline's description, so a live A/B of it keeps the manifest.
+    "LARP_SUBRENDER_WORKERS",
+    // How many mip levels' bytes are kept (`crate::mips`), and the folder the
+    // translated shaders are written to for a look: neither reaches a
+    // pipeline's description, and a run with either set threw the manifest away.
+    "LARP_KEPT_MIPS_MB",
+    "LARP_SHADER_SAVE",
+    // The DLSS preset NGX is asked for (the launcher asks its default for an
+    // older DLSS picked on the Graphics page): NGX's own work, not the title's
+    // pipelines.
+    "LARP_DLSS_PRESET",
+    // The crowd and traffic parts (`larp_hle::population`): the title's
+    // density getters, no pipeline.
+    "LARP_CROWD_DENSITY",
+    "LARP_TRAFFIC_DENSITY",
+    // The title's watchdog, the frame pacing, which FSR library loads, where
+    // card memory is placed (alias sharing), the low-latency mode, the frame
+    // generation backend (Streamline or the layer's), the process's priority,
+    // its Games task and the audio lock: none reaches a pipeline's description,
+    // and the launcher's frame generation and pacing choices set some of them,
+    // so a change there threw the warm manifest away and compiled everything
+    // again.
+    "LARP_TITLE_WATCHDOG",
+    "LARP_EVEN_PACING",
+    "LARP_FSR_VERSION",
+    "LARP_ALIAS_SHARE",
+    "LARP_ALIAS_BYTES",
+    "LARP_ANTILAG2",
+    "LARP_FG_BACKEND",
+    "LARP_PRIORITY",
+    "LARP_MMCSS",
+    "LARP_AUDIO_LOCK",
+    "LARP_KEEP_DISPLAY_ON",
+    "LARP_TITLE_GUARDS",
+    // The input mapping and button prompts, and the mouse and driving knobs
+    // with them: the play launchers set different values of the first four
+    // (mnk/pad, keys/xbox/playstation) and of the last two between them, and
+    // all of them are read in `larp_hle`'s input module (`gameinput`) or in
+    // the host's window - none reaches a pipeline's description or a
+    // translation's settings. Leaving them in the identity threw the warm
+    // manifest away every time a run switched between launchers (say
+    // keyboard/mouse to a pad), and the whole description of the drawn
+    // pipelines was then made again: a minute or more of worker time, on
+    // every change of controller.
+    "LARP_CONTROLS",
+    "LARP_PROMPTS",
+    "LARP_MOUSE_CAMERA",
+    "LARP_KEYBOARD_DRIVING",
+    "LARP_VEHICLE_AUTO_CENTER",
+    // Whether prebuilt ray tracing structures are compacted (`crate::rt`): no pipeline changes.
+    "LARP_RT_COMPACT_PREBUILT",
+    "LARP_HITCH_MS",
+    // Lokes and the package's own switches: the layer's frame generator and Nitidez (their
+    // shaders are made apart, by D3DCompile), VRS and dynamic resolution (state set on the lists
+    // and the upscaler's size), the audio decoder's threads and priority, DirectStorage's workers,
+    // the controller's triggers, the stall watch and the trainer: none reaches a pipeline's
+    // description, and a toggle of one in options.ini threw the warm manifest away.
+    "LARP_NITIDEZ",
+    "LARP_NITIDEZ_DEBUG",
+    "LARP_MVFG_OFF",
+    "LARP_VRS",
+    "LARP_DRS",
+    "LARP_FG_AUTO_MIN",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_RATE",
+    "LARP_FSR_FG_VERSION",
+    "LARP_AUDIO_DECODE_THREAD",
+    "LARP_XMA_PRIORITY",
+    "LARP_RECORD_PRIORITY",
+    "LARP_DSP_CONVOLVE",
+    "LARP_DSP_GAIN",
+    "LARP_DSTORAGE_WORKERS",
+    "LARP_DSTORAGE_STAGING_MB",
+    "LARP_DS_TRIGGERS",
+    "LARP_STALL_S",
+    "LARP_STREAM_LOAN",
+    "LARP_TRAINER",
+    "LARP_D3D12_DRED",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
