@@ -1249,7 +1249,8 @@ fn voice_log(xma: &Xma) {
 
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from. The thread runs at
-/// `LARP_XMA_PRIORITY=<-2..2>` (not given: above normal). The GPU's
+/// `LARP_XMA_PRIORITY=<-2..2>` (not given: highest; above normal with
+/// `LARP_RECORD_PRIORITY=0`). The GPU's
 /// helper and submission threads run above normal too
 /// (`LARP_HELPER_PRIORITY=1`), and on a CPU of 8 cores their ten-odd
 /// threads starved the decoder: a voice's output ring ran dry under a
@@ -1265,7 +1266,20 @@ fn wake_decoder() {
         let priority = std::env::var("LARP_XMA_PRIORITY")
             .ok()
             .and_then(|v| v.trim().parse::<i32>().ok())
-            .map_or(1, |p| p.clamp(-2, 2));
+            // With the title's recording threads raised to highest
+            // (`LARP_RECORD_PRIORITY`, larp-gpu; on unless `0`/`off`)
+            // the decoder goes there too, so it never waits behind them
+            // (#1970).
+            .map_or(
+                if std::env::var("LARP_RECORD_PRIORITY")
+                    .is_ok_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("off"))
+                {
+                    1
+                } else {
+                    2
+                },
+                |p| p.clamp(-2, 2),
+            );
         tracing::info!(priority, "XMA decoder: thread (LARP_XMA_PRIORITY)");
         decoder_thread(std::thread::Builder::new()
             .name("larp XMA decoder".into())
