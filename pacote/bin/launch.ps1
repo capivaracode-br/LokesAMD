@@ -87,8 +87,8 @@ if ($opt['dstorage_workers'] -eq 'auto') {
 }
 
 # stream_budget = auto: pela VRAM da maior placa de video (a iGPU dos Ryzen 7000 fica de fora por ser
-# menor). Abaixo de 16 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 2500, o valor da documentacao do larp
-# (a v1.2.0 ja pede ~2500 sozinha abaixo de 10 GB; a v1.1.11 nao). 16 GB ou mais = o do jogo. 2000 (o
+# menor). 6 GB = 2300; 8 a 12 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 3000, o do Clancy 1.8.5 (2500
+# recusava texturas demais). 16 GB ou mais = o do jogo. 2000 (o
 # valor antigo para 8 GB) deixou o carregamento parado no prologo numa RX 7600.
 $vramGB = 0
 if ($true) {
@@ -101,7 +101,10 @@ if ($true) {
         }
     } catch { }
     if ($opt['stream_budget'] -eq 'auto') {
-        $opt['stream_budget'] = if ($vramGB -gt 0 -and $vramGB -lt 16) { '2500' } else { 'default' }
+        # Clancy 1.8.4/1.8.5 mediu: 2500 numa placa de 8 GB recusou dezenas de milhoes de texturas em
+        # 5 min (texturas borradas, p99 de 47-54 ms) contra quase nenhuma com 2800-3000 (p99 29-33 ms).
+        $opt['stream_budget'] = if ($vramGB -gt 0 -and $vramGB -lt 7) { '2300' }
+            elseif ($vramGB -gt 0 -and $vramGB -lt 16) { '3000' } else { 'default' }
     }
     if ($vramGB -gt 0 -and $vramGB -lt 8) {
         Write-Host "aviso: placa com $vramGB GB de VRAM, abaixo do minimo testado (8 GB); prefira series-s.cmd"
