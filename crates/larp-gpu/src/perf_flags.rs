@@ -23,6 +23,19 @@ fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
         .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
 }
 
+/// An indirect dispatch the host runs in parts goes in as many parts of
+/// 65,535 groups in x as the output size needs, up to eight (524,280
+/// groups), in place of two (131,070) (`LARP_INDIRECT_PARTS`, on by
+/// default, `=0` for two; `crate::indirect` `parts`). The title's final gather of indirect light asks 8 groups
+/// for each 16x16 tile of its render size: 115,200 at 2560x1440, 154,800
+/// at 3440x1440, 259,200 at 3840x2160. Past two parts the clamp ran 65,535
+/// of them, and the tiles past those kept what they showed before.
+#[inline]
+pub(crate) fn indirect_parts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_INDIRECT_PARTS", "an indirect dispatch in parts: eight parts in place of two")
+}
+
 /// The title's threads that record command lists run at least at the
 /// priority of its highest job threads (`LARP_RECORD_PRIORITY`, on by
 /// default, `0` turns it off; `crate::list` `raise_recording_thread`). On the console the

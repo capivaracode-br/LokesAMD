@@ -193,6 +193,7 @@ pub fn run(
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     if let Some(res) = larp_hle::settings::requested_resolution() {
+        let _ = larp_core::OUTPUT_SIZE.set(res);
         let series_s = matches!(console, Console::SeriesS);
         if matches!(res, (3440, 1440) | (5120, 1440)) {
             let legacy = if larp_hle::modules::d3d12x::virtual_hud() {
