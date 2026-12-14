@@ -251,6 +251,8 @@ pub fn run(
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
+    crate::hooks::title_guards(&hash, image.base());
+    keep_display_on();
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
@@ -976,5 +978,32 @@ fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) {
     });
     if let Err(error) = started {
         eprintln!("LARP_TITLE_WATCHDOG=0: the title's watchdog could not be told to quit: {error}");
+    }
+}
+
+/// Keeps the screen and the PC awake while the game runs: Windows counts only the keyboard and
+/// the mouse as someone being there, so a player on a controller saw the screen go dark and the
+/// PC sleep mid-game. The request belongs to the thread that makes it and ends with it, so a
+/// thread of its own makes it and stays; it ends with the process. `LARP_KEEP_DISPLAY_ON=0`
+/// leaves Windows' own timers alone.
+fn keep_display_on() {
+    if std::env::var("LARP_KEEP_DISPLAY_ON").is_ok_and(|v| matches!(v.trim(), "0" | "off")) {
+        return;
+    }
+    let made = std::thread::Builder::new().name("keep display on".into()).spawn(|| {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+        // SAFETY: flags only; the call has no pointers.
+        let before = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
+        if before == 0 {
+            tracing::warn!("display: Windows did not take the request to keep the screen on");
+            return;
+        }
+        tracing::info!("display: the screen and the PC stay awake while the game runs (LARP_KEEP_DISPLAY_ON=0: Windows' timers)");
+        loop {
+            std::thread::park();
+        }
+    });
+    if let Err(e) = made {
+        tracing::warn!("display: no thread to keep the screen on: {e}");
     }
 }
