@@ -5,7 +5,7 @@
 //! frames over the target by a quarter for three lines in a row, and 700 MB of the card's memory free, a step up;
 //! under the target for two lines, a step down. A step is taken at the title's frame reset (`crate::dlss::ask_scale`),
 //! which makes its targets again: a short pause, so steps are at least 30 s apart, never while pipelines are being
-//! made, never in a menu (60 frames a second at the cap). `LARP_DRS`: the target in frames a second (0 or unset: off).
+//! made, never in a menu or a load (45 frames a second or more). `LARP_DRS`: the target in frames a second (0 or unset: off).
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -81,8 +81,10 @@ pub(crate) fn report(fps: f64) {
     let mut held = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let lowest = floor();
     let state = held.get_or_insert(State { step: lowest, up: 0, down: 0, last: None });
-    // A menu or a load (at the cap), or pipelines being made: nothing to judge.
-    if fps >= 58.0 || crate::pipeline::making() > 0 {
+    // A menu, a load or a loading screen (they run far over any target: a step up taken there was
+    // a step the world could not hold, 0.58 at 52 a second in a load and 18 in the street), or
+    // pipelines being made: nothing to judge.
+    if fps >= 45.0 || crate::pipeline::making() > 0 {
         state.up = 0;
         state.down = 0;
         return;

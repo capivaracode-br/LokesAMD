@@ -87,8 +87,7 @@ if ($opt['dstorage_workers'] -eq 'auto') {
 }
 
 # stream_budget = auto: pela VRAM da maior placa de video (a iGPU dos Ryzen 7000 fica de fora por ser
-# menor). 6 GB = 2300; 8 a 12 GB (RX 6600, 7600, 6700 XT, 7700 XT) = 3000, o do Clancy 1.8.5 (2500
-# recusava texturas demais). 16 GB ou mais = o do jogo. 2000 (o
+# menor). 6 GB = 2300; 8 GB (RX 6600, 7600) = 2500; 10-12 GB (6700 XT, 7700 XT) = 3000. 16 GB ou mais = o do jogo. 2000 (o
 # valor antigo para 8 GB) deixou o carregamento parado no prologo numa RX 7600.
 $vramGB = 0
 if ($true) {
@@ -103,7 +102,11 @@ if ($true) {
     if ($opt['stream_budget'] -eq 'auto') {
         # Clancy 1.8.4/1.8.5 mediu: 2500 numa placa de 8 GB recusou dezenas de milhoes de texturas em
         # 5 min (texturas borradas, p99 de 47-54 ms) contra quase nenhuma com 2800-3000 (p99 29-33 ms).
+        # Na RX 7600 (Lokes, 14/12) 3000 deixou a placa 400-500 MB acima do orcamento em 6 min, e o
+        # Windows tirou da VRAM o que o GI do jogo usa: o shader 39f0e9aeb156a61c foi de 0,4 para 22 ms
+        # por quadro (de 20 para 12 FPS). 2500 em placas de 8 GB na AMD; 3000 so em 10-12 GB.
         $opt['stream_budget'] = if ($vramGB -gt 0 -and $vramGB -lt 7) { '2300' }
+            elseif ($vramGB -gt 0 -and $vramGB -lt 10) { '2500' }
             elseif ($vramGB -gt 0 -and $vramGB -lt 16) { '3000' } else { 'default' }
     }
     if ($vramGB -gt 0 -and $vramGB -lt 8) {
