@@ -73,7 +73,7 @@ Check 'gpu_debug' 'off|on' 'off or on'
 Check 'dstorage_workers' 'default|auto|[1-9][0-9]?' 'default, auto or a number from 1 to 64'
 Check 'dstorage_staging_mb' 'default|[1-9][0-9]{1,2}' 'default or a number from 16 to 512'
 Check 'pipeline_workers' 'default|low|medium|high|max|[1-9][0-9]?' 'default, low, medium, high, max or a number'
-Check 'async_compute' 'off|on' 'off or on'
+Check 'async_compute' 'off|on|6' 'off, on or 6'
 Check 'diagnostico' 'off|on' 'off or on'
 Check 'log_memoria' 'off|on' 'off or on'
 
@@ -179,6 +179,9 @@ if ($opt['dstorage_staging_mb'] -ne 'default') { $env:LARP_DSTORAGE_STAGING_MB =
 if ($opt['pipeline_workers'] -ne 'default') { $env:LARP_PRELOAD_THREADS = $opt['pipeline_workers'] }
 # Async compute do jogo: com as 5 threads de gravacao do proprio jogo o larp nao desliga o async compute.
 if ($opt['async_compute'] -eq 'on') { $env:LARP_SUBRENDER_WORKERS = '5' }
+# 6: seis threads de gravacao, sem async compute. O VODKA (skuza, GPL-3) mediu num Ryzen 5 7600 (6C/12T):
+# +4,4% de FPS em cena pesada e p99 14% menor contra as 8 que o larp poe sozinho com async_compute = off.
+if ($opt['async_compute'] -eq '6') { $env:LARP_SUBRENDER_WORKERS = '6' }
 if ($opt['diagnostico'] -eq 'on') { $env:LARP_CARD_TIMES = '1'; $env:LARP_STALL_S = '1' }
 # log_memoria: as linhas de debug da memoria da placa (a cada 30 s e quando o uso passa do orcamento):
 # o que cada pool ocupa, o espaco livre dos heaps, o pool de alias e os mips guardados.
