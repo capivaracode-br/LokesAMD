@@ -28,3 +28,8 @@ DE ONDE VEIO O RESTO (com nossos agradecimentos)
   DirectStorage, SDL: bibliotecas de terceiros com as licencas delas.
 
 O jogo nao vem junto: cada um usa a sua propria copia.
+
+VODKA (skuza, https://github.com/skuza-oss/vodka, GPL-3.0-or-later)
+  - Correcao da chuva (apps/larp/src/rain.rs, opcao chuva), adaptada por @kGierek (#2326, #1652)
+    da Larp Universal Rain Fix de Enlil e KetcappDev (MIT).
+  - A medida de 6 threads de gravacao em processador 6C/12T (opcao async_compute = 6).
