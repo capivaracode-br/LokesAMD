@@ -69,8 +69,12 @@ opt-level = 2
 [profile.release]
 debug = "line-tables-only"
 # Across crates: every title call enters `larp-hle` and crosses into
-# `larp-gpu`, and without this nothing is inlined over that line.
-lto = "thin"
+# `larp-gpu`, and without this nothing is inlined over that line. Lokes:
+# whole-program (fat) LTO and one code generation unit, as VODKA's release
+# build (skuza, 0.7.4): the hot path over the crates is optimised as one
+# piece, for a longer build (minutes) and no change in behaviour.
+lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),
