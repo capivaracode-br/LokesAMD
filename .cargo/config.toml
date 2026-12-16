@@ -3,3 +3,9 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+
+# Lokes: code for x86-64-v3 (AVX2, FMA, BMI2), as VODKA's release builds: every
+# Ryzen from the 1000 series and every Intel from Haswell has it, and the
+# package targets Ryzen 5000 and later. A PC without AVX2 cannot run this exe.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
