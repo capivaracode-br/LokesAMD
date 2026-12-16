@@ -520,6 +520,7 @@ bool near_edge(bool inA_, int2 q, float zP)
 // colours both real frames show there, and (2) if it is still far from their mean (a ghost the box could not catch),
 // taken towards that mean, which is one image where the motion is right. Where the motion is not trusted (a
 // disocclusion, a wrong vector), FSR's pixel is left as it is: Nitidez never makes it worse than FSR.
+// v3 (Lokes, 15/12): dark ground trusted, and the lower part of the picture held to both frames' colours always.
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float2 near_motion(int2 q)
 {
@@ -557,26 +558,37 @@ float2 near_motion(int2 q)
     const float3 a0 = frameA.SampleLevel(linearClamp, posA * inv, 0.0).rgb;
     const float3 b0 = frameB.SampleLevel(linearClamp, posB * inv, 0.0).rgb;
     const float la = lum(a0), lb = lum(b0);
-    const float scale = max(max(la, lb), 1e-3);
+    // v3: the agreement is judged against a floor of mid-dark grey, not the pixel's own brightness: on asphalt and
+    // other dark ground the real frames' noise was a large part of a small luma, so the motion was never trusted
+    // there and FSR's trails over the road were left untouched.
+    const float scale = max(max(la, lb), 0.12);
     const float trust = 1.0 - saturate((abs(la - lb) / scale - 0.04) * 6.0);
+    // The ground: the lower part of the picture, where the road, the feet and the wheels are, and where the player
+    // looks while moving. There the box is held even where the motion is not trusted (it is made of both real
+    // frames' colours around both ends, so a colour inside it is one either frame shows near: a disocclusion keeps
+    // its background), and it is twice as wide so a trail a few pixels long is caught.
+    const float ground = smoothstep(0.45, 0.85, c.y / float(osz.y));
     const float4 g = outImg[p];
     float3 o = g.rgb;
-    if (trust > 0.0)
+    const float hold = max(trust, 0.75 * ground);
+    if (hold > 0.0)
     {
+        const float spread = 1.0 + ground;
         float3 lo = min(a0, b0), hi = max(a0, b0);
         [unroll] for (int nb = 0; nb < 8; ++nb)
         {
-            const float2 off = float2(nb < 3 ? float(nb) - 1.0 : nb == 3 ? -1.0 : nb == 4 ? 1.0 : float(nb) - 6.0, nb < 3 ? -1.0 : nb < 5 ? 0.0 : 1.0);
+            const float2 off = spread * float2(nb < 3 ? float(nb) - 1.0 : nb == 3 ? -1.0 : nb == 4 ? 1.0 : float(nb) - 6.0, nb < 3 ? -1.0 : nb < 5 ? 0.0 : 1.0);
             const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
             const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
             lo = min(lo, min(a, b));
             hi = max(hi, max(a, b));
         }
-        const float str = saturate(t) * trust;
-        o = lerp(g.rgb, clamp(g.rgb, lo, hi), str);
+        const float strength = lerp(saturate(t), max(saturate(t), 0.9), ground);
+        o = lerp(g.rgb, clamp(g.rgb, lo, hi), strength * hold);
+        // Towards the two frames' mean only where the motion is trusted: that mean is one image only there.
         const float3 mean = 0.5 * (a0 + b0);
-        const float ghost = saturate((abs(lum(o) - lum(mean)) / max(max(lum(o), lum(mean)), 1e-3) - 0.08) * 4.0);
-        o = lerp(o, mean, str * ghost);
+        const float ghost = saturate((abs(lum(o) - lum(mean)) / max(max(lum(o), lum(mean)), 0.12) - 0.08) * 4.0);
+        o = lerp(o, mean, strength * trust * ghost);
     }
     if (level != 0u)
     {
