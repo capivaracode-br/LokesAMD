@@ -1174,7 +1174,39 @@ pub unsafe fn alloc_map(map: *mut u8) -> bool {
     // look or a change of the pause that came while it ran, or loans taken
     // back, are not left to the next hand-out or release (review on #2203).
     t.settle();
+    // The title's lock back before anything else (Locked's drop).
+    drop(t);
+    refusal_streak(done);
     done
+}
+
+/// Refused hand-outs in a row on this thread (Lokes, after larpcity/larp#6659 as VODKA 0.7.4 took it).
+static REFUSAL_YIELD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+thread_local! {
+    static REFUSED_IN_A_ROW: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// After a hand-out, with the title's lock given back: past 16 refusals in a row this thread gives its core away
+/// once per refusal. A title thread asking again and again with the pool full (tens of millions of refusals a
+/// minute in a drive across the city on an 8 GB card) otherwise holds a core from the threads that free and stream,
+/// on a 6-core processor: the drive's freezes and late textures. A yield returns at once when nothing else is
+/// ready; never a timed wait (a park is a 15.6 ms tick on Windows, and #6659 measured seconds of freeze from it).
+/// `LARP_REFUSAL_YIELD=0`: none.
+fn refusal_streak(done: bool) {
+    REFUSED_IN_A_ROW.with(|c| {
+        if done {
+            c.set(0);
+            return;
+        }
+        let n = c.get().saturating_add(1);
+        c.set(n);
+        let on = *REFUSAL_YIELD.get_or_init(|| {
+            !std::env::var("LARP_REFUSAL_YIELD").is_ok_and(|v| matches!(v.trim(), "0" | "off"))
+        });
+        if on && n > 16 {
+            std::thread::yield_now();
+        }
+    });
 }
 
 /// [`alloc_map`] under the title's lock, `t`.
