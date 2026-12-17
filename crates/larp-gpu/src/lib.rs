@@ -64,6 +64,7 @@ mod fsrfg;
 mod mvfg;
 mod vrs;
 mod drs;
+mod pressao;
 pub mod capture;
 pub mod console;
 pub mod antilag;

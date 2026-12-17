@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 61] = [
+const RUNTIME_ONLY: [&str; 62] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -148,6 +148,8 @@ const RUNTIME_ONLY: [&str; 61] = [
     "LARP_LOW_RAM",
     // The free-roam rain fix (apps/larp rain.rs): title memory, no pipeline.
     "LARP_RAIN_FIX",
+    // The streamed textures' level under VRAM pressure (`crate::pressao`): no pipeline.
+    "LARP_VRAM_PRESSURE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];

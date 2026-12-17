@@ -14188,6 +14188,7 @@ impl Meter {
                 busy = busy_text(busy),
             );
             crate::drs::report(fps);
+            crate::pressao::report();
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
                 tracing::info!("{}", card_memory_line(groups));
             }
