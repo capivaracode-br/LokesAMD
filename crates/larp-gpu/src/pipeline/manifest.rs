@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 63] = [
+const RUNTIME_ONLY: [&str; 64] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -152,6 +152,8 @@ const RUNTIME_ONLY: [&str; 63] = [
     "LARP_VRAM_PRESSURE",
     // The fed heap in card memory the CPU maps (`crate::heapfeed`): where its bytes go, no pipeline.
     "LARP_FED_MAPPED",
+    // How the copy queue orders overlapping runs: no pipeline.
+    "LARP_COPY_ENHANCED_BARRIER",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];

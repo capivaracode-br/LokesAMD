@@ -1789,6 +1789,24 @@ fn card_memory_line([own, shared]: [[u64; 4]; 2]) -> String {
     )
 }
 
+/// [`Host::copy_global_barriers`] for the variable's value `asked` and an AMD card or not.
+fn copy_global_barriers_for(asked: Option<&str>, amd: bool) -> bool {
+    match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => !amd,
+    }
+}
+
+#[test]
+fn the_copy_queue_barriers_are_off_on_amd_unless_asked() {
+    assert!(copy_global_barriers_for(None, false));
+    assert!(!copy_global_barriers_for(None, true));
+    assert!(copy_global_barriers_for(Some(" 1 "), true));
+    assert!(!copy_global_barriers_for(Some("off"), false));
+    assert!(!copy_global_barriers_for(Some(""), true));
+}
+
 /// The frame line's words for the card's busy share ([`card_clock_line`]).
 fn busy_text(busy: Option<f64>) -> String {
     match busy {
@@ -7528,6 +7546,24 @@ impl Host {
         self.copy_send_refs(number, &refs);
     }
 
+    /// Whether overlapping copy runs go in one list on the copy queue, ordered by global
+    /// barriers between them (`LARP_COPY_ENHANCED_BARRIER`; by default on, off on AMD cards),
+    /// rather than one submission a run on the same queue, which orders them as well. AMD's copy
+    /// engine has been seen to hang the device (0x887A0006) on that barrier, RX 9070 and 9070 XT
+    /// cards and integrated ones among them; the per-run way costs a submission a run (clancy 2305288).
+    fn copy_global_barriers(&self) -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = copy_global_barriers_for(std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref(), self.is_amd());
+            tracing::info!(
+                on,
+                "copy queue: overlapping runs in one list ordered by global barriers (LARP_COPY_ENHANCED_BARRIER; off by \
+                 default on AMD cards: one submission a run)"
+            );
+            on
+        })
+    }
+
     pub(crate) fn copy_send_refs(&self, number: u64, copies: &[CopyRef<'_>]) {
         let _zone = larp_tracy::zone!("copy_send");
         if copies.is_empty() {
@@ -7554,7 +7590,7 @@ impl Host {
             });
         };
         let mut first_list: Option<Small> = None;
-        if opt && count > 1 {
+        if opt && count > 1 && self.copy_global_barriers() {
             let Some((lease, list)) = self.copy_list() else {
                 fail(format_args!("no list for the copy queue"));
             };
