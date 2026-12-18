@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 64] = [
+const RUNTIME_ONLY: [&str; 66] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -154,6 +154,10 @@ const RUNTIME_ONLY: [&str; 64] = [
     "LARP_FED_MAPPED",
     // How the copy queue orders overlapping runs: no pipeline.
     "LARP_COPY_ENHANCED_BARRIER",
+    // The order the recording threads take the title's render phases in, and the
+    // priority of its two longest (`apps/larp` `phase_order`): no pipeline.
+    "LARP_SUBRENDER_ORDER",
+    "LARP_SUBRENDER_BOOST",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
