@@ -626,6 +626,8 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
+        // Read and said once, before the workers take it.
+        worker_priority();
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
         let default_workers = dstorage_workers_for(total_ram_gib(), parallelism);
         let workers = std::env::var("LARP_DSTORAGE_WORKERS")
@@ -681,15 +683,61 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
+/// The workers' thread priority (`LARP_DSTORAGE_PRIORITY`). Never above
+/// normal: the title's threads keep theirs over the reads (clancy d76f20b, 9b2a620).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkerPriority {
+    /// Below normal: the reads take the time the title's threads leave.
+    Below,
+    /// Normal, as the title's own threads: on a processor of few cores a
+    /// read the title waits for is not held behind them.
+    Normal,
+}
+
+/// Logical processors up to which a processor is small (six cores, twelve threads).
+const SMALL_PROCESSOR: usize = 12;
+
+/// [`WorkerPriority`] by `LARP_DSTORAGE_PRIORITY`, read once and logged.
+fn worker_priority() -> WorkerPriority {
+    static PRIORITY: OnceLock<WorkerPriority> = OnceLock::new();
+    *PRIORITY.get_or_init(|| {
+        let small = std::thread::available_parallelism().map_or(true, |n| n.get() <= SMALL_PROCESSOR);
+        let priority = worker_priority_for(std::env::var_os("LARP_DSTORAGE_PRIORITY").as_deref(), small);
+        tracing::info!(?priority, small, "dstorage: workers' thread priority (LARP_DSTORAGE_PRIORITY)");
+        priority
+    })
+}
+
+/// [`worker_priority`] for `value`: `normal` (or `0`, Windows' number for
+/// it), `below` (or `-1`); unset, empty or another word (warned of): normal on
+/// a small processor (`small`, 12 logical processors or fewer), where reads
+/// below normal waited behind the title's threads (on six cores 120 to 165 ms
+/// a request, by Clancy's A/B with no frame-rate cost), below normal on a larger one.
+fn worker_priority_for(value: Option<&std::ffi::OsStr>, small: bool) -> WorkerPriority {
+    const WORDS: [&str; 4] = ["normal", "0", "below", "-1"];
+    match larp_core::switch::word_in("LARP_DSTORAGE_PRIORITY", value, &WORDS) {
+        Some(w) if WORDS[..2].contains(&w) => WorkerPriority::Normal,
+        Some(_) => WorkerPriority::Below,
+        None if small => WorkerPriority::Normal,
+        None => WorkerPriority::Below,
+    }
+}
+
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     #[cfg(windows)]
-    // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
-    unsafe {
-        windows_sys::Win32::System::Threading::SetThreadPriority(
-            windows_sys::Win32::System::Threading::GetCurrentThread(),
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
+        };
+        let priority = match worker_priority() {
+            WorkerPriority::Below => THREAD_PRIORITY_BELOW_NORMAL,
+            WorkerPriority::Normal => THREAD_PRIORITY_NORMAL,
+        };
+        // SAFETY: the pseudo-handle is valid for the current thread.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), priority);
+        }
     }
     let mut lanes = scheduler.lock();
     loop {
@@ -1620,6 +1668,24 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn the_workers_priority_is_normal_on_a_small_processor_unless_asked_otherwise() {
+        use std::ffi::OsStr;
+        for small in [false, true] {
+            let default = if small { WorkerPriority::Normal } else { WorkerPriority::Below };
+            assert_eq!(worker_priority_for(None, small), default, "small {small}");
+            for normal in ["normal", "NORMAL", " Normal ", "0"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(normal)), small), WorkerPriority::Normal, "{normal:?}");
+            }
+            for below in ["below", "Below", "-1"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(below)), small), WorkerPriority::Below, "{below:?}");
+            }
+            for other in ["", "1", "above", "high", "below normal"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(other)), small), default, "{other:?}");
+            }
+        }
+    }
 
     /// The queue's table has spare slots past the 2020 ones, each its own
     /// logging stub, so a newer method never jumps past the table.

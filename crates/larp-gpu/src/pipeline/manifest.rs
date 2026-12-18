@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 66] = [
+const RUNTIME_ONLY: [&str; 67] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -158,6 +158,8 @@ const RUNTIME_ONLY: [&str; 66] = [
     // priority of its two longest (`apps/larp` `phase_order`): no pipeline.
     "LARP_SUBRENDER_ORDER",
     "LARP_SUBRENDER_BOOST",
+    // The DirectStorage workers' thread priority: no pipeline.
+    "LARP_DSTORAGE_PRIORITY",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
