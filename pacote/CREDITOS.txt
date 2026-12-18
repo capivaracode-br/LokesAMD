@@ -24,6 +24,10 @@ DE ONDE VEIO O RESTO (com nossos agradecimentos)
   processador (LARP_FED_MAPPED, base da Ponte), fila de copias sem barreira global na AMD
   (LARP_COPY_ENHANCED_BARRIER) e as fases de render mais longas primeiro
   (LARP_SUBRENDER_ORDER).
+- clancy-larp 1.9.9 (ka1qux): prioridade das threads do DirectStorage em processadores de ate 12
+  threads, slots de staging devolvidos por threads que terminam, dispatch dentro do limite de
+  65.535 grupos, historico do FSR reiniciado depois de uma pausa, barreira depois do culling das
+  janelas distantes (janelas piscando a noite) e o lander que para numa falha.
 - VODKA: texturas separadas por tamanho e liberacao da reserva ociosa (via Clancy).
 - port-gellhorn, de luannzin: decodificacao de audio em threads proprias (via Clancy).
 - Zelbrad / VIda-LARP: ritmo regular de quadros (even pacing).
