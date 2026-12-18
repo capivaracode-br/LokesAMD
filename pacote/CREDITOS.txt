@@ -20,6 +20,10 @@ DE ONDE VEIO O RESTO (com nossos agradecimentos)
   orcamento atomico, mapeamento de tiles, DirectStorage em paralelo, agua, copias
   agrupadas na AMD, texturas por tamanho, reserva ociosa, ritmo regular com o FSR,
   fim do jogo, EcoQoS, e as correcoes do larp que ele trouxe.
+- clancy-larp 1.7 a 1.9.8 (ka1qux): heap grafico na memoria da placa escrito direto pelo
+  processador (LARP_FED_MAPPED, base da Ponte), fila de copias sem barreira global na AMD
+  (LARP_COPY_ENHANCED_BARRIER) e as fases de render mais longas primeiro
+  (LARP_SUBRENDER_ORDER).
 - VODKA: texturas separadas por tamanho e liberacao da reserva ociosa (via Clancy).
 - port-gellhorn, de luannzin: decodificacao de audio em threads proprias (via Clancy).
 - Zelbrad / VIda-LARP: ritmo regular de quadros (even pacing).
