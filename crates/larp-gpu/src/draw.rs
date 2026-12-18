@@ -4451,24 +4451,37 @@ impl State {
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
+        let over = [x, y, z].iter().any(|&n| n > crate::indirect::PART);
         match group_base(p) {
-            Some((param, dword)) if x > crate::indirect::PART => {
-                // More than the host runs in one dimension: in parts.
+            Some((param, dword)) if over => {
+                // More than the host runs in a dimension (D3D12's 65,535):
+                // in parts, each told the number of its first group in x.
+                // A program with a group base reads no group number but x's,
+                // so parts in y and z run the same groups as the whole
+                // (clancy 84cb91f).
                 // SAFETY: an open list with everything set; the parameter
                 // and dword are the pipeline's.
                 unsafe {
-                    let mut base = 0;
-                    while base < x {
+                    for (base, [px, py, pz]) in direct_parts([x, y, z]) {
                         list.list.SetComputeRoot32BitConstant(param, base, dword);
-                        list.list.Dispatch((x - base).min(crate::indirect::PART), y, z);
-                        base += crate::indirect::PART;
+                        list.list.Dispatch(px, py, pz);
                     }
                     list.list.SetComputeRoot32BitConstant(param, 0, dword);
                 }
                 self.sent.forget(true, param);
             }
-            // SAFETY: an open list with everything set.
-            _ => unsafe { list.list.Dispatch(x, y, z) },
+            _ => {
+                if over {
+                    once!(
+                        groups = format_args!("{x}x{y}x{z}"),
+                        pipeline = %p.name,
+                        "dispatch: more than 65,535 groups in a dimension (D3D12's limit) for a program that cannot \
+                         run in parts (no group base), sent as asked"
+                    );
+                }
+                // SAFETY: an open list with everything set.
+                unsafe { list.list.Dispatch(x, y, z) }
+            }
         }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
@@ -7947,9 +7960,37 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
     }
 }
 
+/// The parts a direct dispatch of `groups` thread groups runs in, each at
+/// most [`crate::indirect::PART`] (D3D12's 65,535) in every dimension: the
+/// number of the part's first group in x, and its groups. Together they run
+/// every group once; x's parts are the innermost, in order.
+fn direct_parts(groups: [u32; 3]) -> impl Iterator<Item = (u32, [u32; 3])> {
+    const PART: u32 = crate::indirect::PART;
+    let cut = |n: u32| (0..n).step_by(PART as usize).map(move |at| (at, (n - at).min(PART)));
+    let [x, y, z] = groups;
+    cut(z).flat_map(move |(_, pz)| {
+        cut(y).flat_map(move |(_, py)| cut(x).map(move |(base, px)| (base, [px, py, pz])))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_dispatches_run_in_parts_within_the_group_limit() {
+        const MAX: u32 = 65_535;
+        assert_eq!(crate::indirect::PART, MAX, "the limit is D3D12's");
+        let parts = |g: [u32; 3]| direct_parts(g).collect::<Vec<_>>();
+        assert_eq!(parts([MAX, MAX, MAX]), [(0, [MAX, MAX, MAX])]);
+        assert_eq!(parts([131_072, 2, 3]), [(0, [MAX, 2, 3]), (MAX, [MAX, 2, 3]), (2 * MAX, [2, 2, 3])]);
+        assert_eq!(parts([4, MAX + 1, 1]), [(0, [4, MAX, 1]), (0, [4, 1, 1])]);
+        assert!(parts([0, 7, 7]).is_empty());
+        for g in [[200_000, 70_000, 3], [MAX + 1, MAX + 1, MAX + 1], [3, 1, 140_000]] {
+            let all: u128 = direct_parts(g).map(|(_, p)| p.iter().map(|&n| u128::from(n)).product::<u128>()).sum();
+            assert_eq!(all, g.iter().map(|&n| u128::from(n)).product::<u128>(), "{g:?}");
+        }
+    }
 
     #[test]
     fn forgetting_a_heap_drops_only_that_heaps_picks() {
