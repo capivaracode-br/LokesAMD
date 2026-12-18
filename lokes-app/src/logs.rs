@@ -1,0 +1,170 @@
+//! logs\play.log read into what the Logs page shows: the frame line every few
+//! seconds, the hitches, the card's memory, the Raio-X lines and errors.
+
+#[derive(Clone, Copy)]
+pub struct Sample {
+    /// Seconds since the log's first line.
+    pub t: f64,
+    pub fps: f64,
+    pub draws: u32,
+    /// The card's busy share the frame line gives.
+    #[allow(dead_code)]
+    pub busy: Option<u32>,
+}
+
+#[derive(Default)]
+pub struct Summary {
+    pub samples: Vec<Sample>,
+    pub hitches: Vec<(f64, f64)>,
+    /// The card's memory at the last hitch line: used and budget, MB.
+    pub memory: Option<(u32, u32)>,
+    pub pressure: usize,
+    pub raio_x_cpu: Option<String>,
+    pub frame_line: Option<String>,
+    pub errors: Vec<String>,
+    pub first: Option<String>,
+}
+
+/// The line without colour codes and NULs.
+fn clean(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // ESC [ ... letter
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if c != '\0' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Seconds of the day in `2026-12-18T00:24:00.044677Z`, with the day as a count of seconds.
+fn stamp(line: &str) -> Option<f64> {
+    let b = line.as_bytes();
+    if b.len() < 19 || b[10] != b'T' || b[13] != b':' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| line.get(r)?.parse::<f64>().ok();
+    let day = n(8..10)?;
+    let secs = line.get(17..).and_then(|s| s.split(|c: char| c != '.' && !c.is_ascii_digit()).next())?.parse::<f64>().ok()?;
+    Some(day * 86_400.0 + n(11..13)? * 3600.0 + n(14..16)? * 60.0 + secs)
+}
+
+/// The number just before `word` in `line`.
+fn number_before(line: &str, word: &str) -> Option<f64> {
+    let at = line.find(word)?;
+    line[..at].split_whitespace().last()?.trim_end_matches('%').parse().ok()
+}
+
+pub fn parse(text: &str) -> Summary {
+    let mut s = Summary::default();
+    let mut start = None;
+    for raw in text.lines() {
+        let line = clean(raw);
+        let t = stamp(&line);
+        if let (Some(t), None) = (t, start) {
+            start = Some(t);
+            s.first = line.get(..19).map(str::to_owned);
+        }
+        let rel = t.zip(start).map_or(0.0, |(t, s0)| t - s0);
+        if let Some(at) = line.find("larp_gpu::host: ") {
+            let rest = &line[at + 16..];
+            if let Some(fps) = rest.split(" fps,").next().filter(|_| rest.contains(" fps,")).and_then(|v| v.trim().parse::<f64>().ok()) {
+                let draws = number_before(rest, "draws/frame").unwrap_or(0.0) as u32;
+                let busy = number_before(rest, "busy").map(|b| b as u32);
+                s.samples.push(Sample { t: rel, fps, draws, busy });
+            }
+        }
+        if line.contains("hitch: a frame of ") {
+            if let Some(ms) = line.split("hitch: a frame of ").nth(1).and_then(|r| r.split(' ').next()).and_then(|v| v.parse().ok()) {
+                s.hitches.push((rel, ms));
+            }
+            if let Some(mem) = line.split("the card's memory ").nth(1) {
+                let mut words = mem.split_whitespace();
+                let used = words.next().and_then(|w| w.parse().ok());
+                let budget = words.nth(1).and_then(|w| w.parse().ok());
+                if let (Some(u), Some(b)) = (used, budget) {
+                    s.memory = Some((u, b));
+                }
+            }
+        }
+        if line.contains("Lokes VRAM pressure") {
+            s.pressure += 1;
+        }
+        if let Some(at) = line.find("Raio-X CPU:") {
+            s.raio_x_cpu = Some(line[at..].to_owned());
+        }
+        if let Some(at) = line.find("the title's frame in the layer") {
+            s.frame_line = Some(line[at..].to_owned());
+        }
+        if (line.contains(" ERROR ") || line.contains("0x887A0006") || line.contains("0x887A0005") || line.contains("panicked"))
+            && s.errors.len() < 20
+        {
+            s.errors.push(line.get(..line.len().min(300)).unwrap_or("").to_owned());
+        }
+    }
+    s
+}
+
+impl Summary {
+    /// The frame lines in the world: more than 500 draws a frame (menus and loading draw a handful).
+    pub fn world(&self) -> impl Iterator<Item = &Sample> {
+        self.samples.iter().filter(|s| s.draws > 500)
+    }
+
+    /// Average fps of the world frames, the lowest 5 s line and how many lines.
+    pub fn fps_stats(&self) -> Option<(f64, f64, usize)> {
+        let v: Vec<f64> = self.world().map(|s| s.fps).collect();
+        (!v.is_empty()).then(|| (v.iter().sum::<f64>() / v.len() as f64, v.iter().copied().fold(f64::MAX, f64::min), v.len()))
+    }
+
+    /// The share of world lines at or above `fps`.
+    pub fn share_at_least(&self, fps: f64) -> f64 {
+        let (n, k) = self.world().fold((0, 0), |(n, k), s| (n + 1, k + usize::from(s.fps >= fps)));
+        if n == 0 { 0.0 } else { k as f64 / n as f64 }
+    }
+}
+
+/// The Raio-X CPU line's stages: (name, ms a frame).
+pub fn raio_x_stages(line: &str) -> Vec<(String, f64)> {
+    let Some(rest) = line.split("ms in all; ").nth(1) else { return Vec::new() };
+    rest.split("; ")
+        .filter_map(|part| {
+            let open = part.rfind(" (")?;
+            let head = &part[..open];
+            let sp = head.rfind(' ')?;
+            Some((head[..sp].to_owned(), head[sp + 1..].parse().ok()?))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_frame_lines_and_hitches() {
+        let log = "\u{1b}[2m2026-12-18T00:24:00.044677Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m larp_gpu::host: 46.7 fps, 21.4 ms/frame (0.4 ms preparing), 1 draws/frame; the card about 13% busy\n\
+                   2026-12-18T00:25:58.000000Z  INFO larp_gpu::host: 22.8 fps, 43.8 ms/frame (7.8 ms preparing: copies), 7210 draws/frame; dropped; the card about 91% busy\n\
+                   2026-12-18T00:31:51.000000Z  WARN larp_gpu::hitch: hitch: a frame of 80 ms where the 14 before ran at 32.4 ms (median); the card's memory 6547 of 7127 MB; frame generation off\n\
+                   2026-12-18T00:32:00.000000Z  INFO larp_gpu::submitzones: Raio-X CPU: the layer's submit path by place and stage (LARP_CARD_TIMES), ms a frame over 120 frames, threads added up (times entered a frame): 12.50 ms in all; steps (copies, refreshes, fills) 6.100 (19.0); flushes 2.000 (19.0)\n";
+        let s = parse(log);
+        assert_eq!(s.samples.len(), 2);
+        assert_eq!(s.samples[1].draws, 7210);
+        assert_eq!(s.samples[1].busy, Some(91));
+        assert!((s.samples[1].t - 118.0).abs() < 0.1);
+        assert_eq!(s.fps_stats().map(|f| f.2), Some(1));
+        assert_eq!(s.hitches.len(), 1);
+        assert_eq!(s.hitches[0].1, 80.0);
+        assert!((s.hitches[0].0 - 470.96).abs() < 0.1);
+        assert_eq!(s.memory, Some((6547, 7127)));
+        let st = raio_x_stages(s.raio_x_cpu.as_deref().unwrap());
+        assert_eq!(st, vec![("steps (copies, refreshes, fills)".to_owned(), 6.1), ("flushes".to_owned(), 2.0)]);
+    }
+}

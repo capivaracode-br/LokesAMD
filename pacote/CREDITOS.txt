@@ -41,3 +41,5 @@ VODKA (skuza, https://github.com/skuza-oss/vodka, GPL-3.0-or-later)
 VIrage (VIrage Team, https://github.com/VIrage-bench/VIrage, GPL-3.0-or-later)
   - benchmark.cmd roda a rota virage-reference dele com as opcoes do Lokes; o VIrage nao vem
     no pacote: fica em virage\ (codigo dele, 0e6442a).
+
+egui / eframe (Emil Ernerfeldt e contribuidores, MIT ou Apache-2.0): a interface do Lokes.exe.

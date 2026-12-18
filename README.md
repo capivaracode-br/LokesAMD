@@ -40,6 +40,19 @@ The executable is `target\release\larp.exe`; keep `target\shader-replace` beside
 
 The first start after a translator change rebuilds every shader once (about 20-60 minutes on a 6-core CPU). Later starts reuse the cache.
 
+## The Lokes app
+
+`lokes-app/` is a small launcher (Rust + egui, dark Vice City theme): play as Series S or X, change every
+`options.ini` option with menus, run the VIrage benchmark and compare two runs pass by pass, and read the
+last session's log (fps chart, hitches, VRAM, the Raio-X CPU stages).
+
+```powershell
+cd lokes-app
+cargo build --release
+```
+
+Copy `target\release\Lokes.exe` into the package's folder, beside `series-s.cmd`.
+
 ## Credits
 
 Lokes stands on the work of a whole community:

@@ -1,0 +1,23 @@
+[package]
+name = "lokes-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Lokes: o launcher do port AMD do larp (opções, jogar, benchmark e logs)"
+publish = false
+
+# Fora do workspace do larp: o app tem as dependências dele e o seu Cargo.lock.
+[workspace]
+
+[[bin]]
+name = "Lokes"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31"
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
