@@ -11,12 +11,21 @@
 //! with it, and the stage goes on after it: zones end in the order they
 //! began.
 //! A reader of the trace finds the frames by "the title's present".
+//!
+//! Raio-X CPU (Lokes): with the card's times on (`LARP_CARD_TIMES`, `raio_x = on`) the same places
+//! and stages are also clocked in every build, each thread's time charged to the one it is in
+//! (a place entered inside a stage takes the time from it until it ends), and summed per frame
+//! into one line beside the title's frame ([`report`]): where the title's `ExecuteCommandLists`
+//! spends its milliseconds with no profiler attached.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 use larp_tracy::Zone;
 
 /// A place or stage that has a zone.
 #[derive(Clone, Copy)]
+#[repr(usize)]
 pub(crate) enum Place {
     // `Host::submit`, stage by stage.
     /// Waiting for the submission lock.
@@ -87,6 +96,91 @@ pub(crate) enum Kind {
 thread_local! {
     /// The zone of the stage this thread is in.
     static STAGE: RefCell<Option<Zone>> = const { RefCell::new(None) };
+    /// Raio-X CPU: the place or stage this thread's time goes to, and since when.
+    static CLOCK: Cell<Option<(Place, Instant)>> = const { Cell::new(None) };
+}
+
+/// The places and stages, for [`SUMS`].
+const PLACES: usize = Place::FrameWait as usize + 1;
+/// Raio-X CPU since the last report, per place or stage: nanoseconds, times entered.
+static SUMS: [[AtomicU64; 2]; PLACES] = [const { [const { AtomicU64::new(0) }; 2] }; PLACES];
+
+/// This thread's time from now on goes to `next`; what it went to before, which had its time.
+fn clock_to(next: Option<Place>) -> Option<Place> {
+    let now = Instant::now();
+    let before = CLOCK.with(|c| c.replace(next.map(|p| (p, now))));
+    if let Some((place, since)) = before {
+        SUMS[place as usize][0].fetch_add(now.saturating_duration_since(since).as_nanos() as u64, Relaxed);
+    }
+    if let Some(place) = next {
+        SUMS[place as usize][1].fetch_add(1, Relaxed);
+    }
+    before.map(|(p, _)| p)
+}
+
+/// A place's or stage's words in the report.
+fn name(place: Place) -> &'static str {
+    match place {
+        Place::Lock => "the submission lock",
+        Place::Plan => "plan_card_order",
+        Place::Blocked => "late_blocked",
+        Place::Sweep => "sweep",
+        Place::Begin => "make_waiting",
+        Place::AskOnce => "the write-watch asking",
+        Place::Steps => "steps (copies, refreshes, fills)",
+        Place::Preludes => "preludes",
+        Place::Flush => "flushes",
+        Place::Snapshots => "snapshots",
+        Place::PiecesSend => "pieces_send",
+        Place::TextureSend => "texture_send",
+        Place::SmallSend => "small_send",
+        Place::CardBefore => "card_before",
+        Place::Execute => "execute and signal",
+        Place::After => "after the send",
+        Place::Sync => "waited-for submission",
+        Place::Queue => "the title's ExecuteCommandLists, outside the submission",
+        Place::Join => "execute_late: join the line",
+        Place::Most => "execute_late: the wait under 256 lists",
+        Place::Land => "land: lists reset",
+        Place::Release => "release_held",
+        Place::Present => "the title's present",
+        Place::Signal => "the title's queue Signal",
+        Place::Wait => "the title's queue Wait",
+        Place::FrameWait => "frame event wait",
+    }
+}
+
+const ALL: [Place; PLACES] = [
+    Place::Lock, Place::Plan, Place::Blocked, Place::Sweep, Place::Begin, Place::AskOnce, Place::Steps,
+    Place::Preludes, Place::Flush, Place::Snapshots, Place::PiecesSend, Place::TextureSend, Place::SmallSend,
+    Place::CardBefore, Place::Execute, Place::After, Place::Sync, Place::Queue, Place::Join, Place::Most,
+    Place::Land, Place::Release, Place::Present, Place::Signal, Place::Wait, Place::FrameWait,
+];
+
+/// Raio-X CPU: the sums since the last report, `frames` being the frames of that time
+/// (beside [`crate::framewaits::report`]).
+pub(crate) fn report(frames: f64) {
+    let mut parts: Vec<(Place, u64, u64)> = ALL
+        .iter()
+        .map(|&p| (p, SUMS[p as usize][0].swap(0, Relaxed), SUMS[p as usize][1].swap(0, Relaxed)))
+        .filter(|&(_, ns, n)| ns > 0 || n > 0)
+        .collect();
+    if parts.is_empty() || frames <= 0.0 {
+        return;
+    }
+    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+    let all: u64 = parts.iter().map(|p| p.1).sum();
+    let named: Vec<String> = parts
+        .iter()
+        .take(14)
+        .map(|&(p, ns, n)| format!("{} {:.3} ({:.1})", name(p), ns as f64 / 1e6 / frames, n as f64 / frames))
+        .collect();
+    tracing::info!(
+        "Raio-X CPU: the layer's submit path by place and stage (LARP_CARD_TIMES), ms a frame over {frames:.0} frames, \
+         threads added up (times entered a frame): {:.2} ms in all; {}",
+        all as f64 / 1e6 / frames,
+        named.join("; "),
+    );
 }
 
 fn of(place: Place) -> Zone {
@@ -129,30 +223,42 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
+    /// Raio-X CPU: what this thread's time went to before (`Some` while clocked).
+    clocked: Option<Option<Place>>,
+}
+
+/// Raio-X CPU: the clock moved to `place`, if the card's times are on.
+fn clocked(place: Place) -> Option<Option<Place>> {
+    crate::cardzones::times().then(|| clock_to(Some(place)))
 }
 
 /// In `place` until the guard goes.
 pub(crate) fn enter(place: Place) -> Opened {
+    let clocked = clocked(place);
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, clocked };
     }
     let zone = of(place);
     let outer = STAGE.with(|s| s.take());
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, clocked }
 }
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
+    let clocked = clocked(Place::Lock);
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, clocked };
     }
     let zone = larp_tracy::zone!("submission");
     let outer = STAGE.with(|s| s.replace(Some(of(Place::Lock))));
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, clocked }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
+        if let Some(before) = self.clocked.take() {
+            clock_to(before);
+        }
         if !larp_tracy::ON {
             return;
         }
@@ -167,6 +273,9 @@ impl Drop for Opened {
 
 /// The next stage of a submission (or the next part of a place).
 pub(crate) fn to(place: Place) {
+    if CLOCK.with(Cell::get).is_some() {
+        clock_to(Some(place));
+    }
     if !larp_tracy::ON {
         return;
     }
