@@ -37,3 +37,7 @@ VODKA (skuza, https://github.com/skuza-oss/vodka, GPL-3.0-or-later)
   - Correcao da chuva (apps/larp/src/rain.rs, opcao chuva), adaptada por @kGierek (#2326, #1652)
     da Larp Universal Rain Fix de Enlil e KetcappDev (MIT).
   - A medida de 6 threads de gravacao em processador 6C/12T (opcao async_compute = 6).
+
+VIrage (VIrage Team, https://github.com/VIrage-bench/VIrage, GPL-3.0-or-later)
+  - benchmark.cmd roda a rota virage-reference dele com as opcoes do Lokes; o VIrage nao vem
+    no pacote: fica em virage\ (codigo dele, 0e6442a).

@@ -8,7 +8,7 @@
 #
 # Perfil AMD: Ryzen 5000 (Zen 3) em diante e Radeon RX 6000 (RDNA 2) em diante. dstorage_workers = auto
 # e stream_budget = auto se ajustam ao processador e a placa.
-param([switch]$Intro, [switch]$SeriesS)
+param([switch]$Intro, [switch]$SeriesS, [string]$Bench = '', [string]$Exe = 'larp.exe')
 $ErrorActionPreference = 'Stop'
 $bin = $PSScriptRoot
 $here = Split-Path -Parent $bin
@@ -18,7 +18,7 @@ if (-not (Test-Path $gameFile)) { throw 'no game-dir.txt: run configure.cmd firs
 $gameDir = (Get-Content $gameFile -TotalCount 1).Trim()
 $title = Join-Path $gameDir 'game_scarlett_master.exe'
 if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd again" }
-$exe = Join-Path $bin 'larp.exe'
+$exe = Join-Path $bin $Exe
 if (-not (Test-Path $exe)) { throw "no $exe" }
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
@@ -218,6 +218,30 @@ if ($opt['perfil_grafico'] -eq 'leve') {
         if ($i -ge 0) { $lines[$i] = $line } else { $lines.Add($line) }
     }
     [IO.File]::WriteAllLines($sfile, $lines, [Text.UTF8Encoding]::new($false))
+}
+
+# benchmark.cmd: a mesma rota do VIrage (github.com/VIrage-bench/VIrage, GPL-3) com estas opcoes,
+# o cache de shaders e o settings.ini desta pasta; o jogo nao salva nada. Resultados em bench\.
+if ($Bench) {
+    $virage = Join-Path $here 'virage'
+    if (-not (Test-Path (Join-Path $virage 'record.py'))) { throw "no VIrage in $virage" }
+    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw 'uv nao instalado: winget install --id astral-sh.uv -e' }
+    $runs = Join-Path $here 'bench'
+    New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $runs | Out-Null
+    $vargs = @('run', '--locked', 'python', 'record.py', '--track', $Bench, '--executable', $exe, '--game', $title,
+        '--cache', $env:LARP_CACHE_DIR, '--runs', $runs, '--title-settings', (Join-Path $env:LARP_DATA_DIR '7952987A'))
+    if ($SeriesS) { $vargs += @('--arg=--console', '--arg=series-s') }
+    if ($opt['stream_budget'] -ne 'default') { $vargs += @('--arg=--stream-budget', "--arg=$($opt['stream_budget'])") }
+    Write-Host "Lokes benchmark: $Exe, rota $Bench, resultados em $runs"
+    Push-Location $virage
+    try {
+        & uv run --locked python prepare_tools.py
+        if ($LASTEXITCODE) { throw "prepare_tools.py: exit $LASTEXITCODE" }
+        & uv @vargs
+        $code = $LASTEXITCODE
+    } finally { Pop-Location }
+    Write-Host "exit $code"
+    exit $code
 }
 
 $logs = Join-Path $here 'logs'
