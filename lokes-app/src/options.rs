@@ -87,6 +87,31 @@ pub const GROUPS: &[Group] = &[
     },
 ];
 
+/// The presets at the top of the Opções page: the options each one sets.
+pub struct Preset {
+    pub name: &'static str,
+    pub help: &'static str,
+    pub values: &'static [(&'static str, &'static str)],
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        name: "Desempenho",
+        help: "FSR desempenho, VRS forte, perfil leve: o máximo de fps numa placa de 8 GB.",
+        values: &[("upscaler_mode", "performance"), ("vrs", "forte"), ("perfil_grafico", "leve"), ("texture_detail", "auto")],
+    },
+    Preset {
+        name: "Equilibrado",
+        help: "FSR equilibrado, VRS ligado, perfil leve: o recomendado do Lokes.",
+        values: &[("upscaler_mode", "balanced"), ("vrs", "on"), ("perfil_grafico", "leve"), ("texture_detail", "auto")],
+    },
+    Preset {
+        name: "Qualidade",
+        help: "FSR qualidade, sem VRS, o perfil que o F10 escolher: imagem melhor, menos fps.",
+        values: &[("upscaler_mode", "quality"), ("vrs", "off"), ("perfil_grafico", "menu"), ("texture_detail", "auto")],
+    },
+];
+
 pub fn spec(key: &str) -> Option<&'static Spec> {
     GROUPS.iter().flat_map(|g| g.specs.iter()).find(|s| s.key == key)
 }

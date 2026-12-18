@@ -89,7 +89,9 @@ fn theme(ctx: &egui::Context) {
     v.hyperlink_color = CYAN;
     v.selection.bg_fill = PINK.gamma_multiply(0.45);
     v.selection.stroke = Stroke::new(1.0_f32, PINK);
-    v.widgets.inactive.bg_fill = CARD;
+    // Checkbox and radio wells, and the combo boxes: lighter than the cards they sit on.
+    v.widgets.inactive.bg_fill = Color32::from_rgb(0x3a, 0x25, 0x60);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.6));
     v.widgets.inactive.weak_bg_fill = CARD;
     v.widgets.hovered.bg_fill = Color32::from_rgb(0x3b, 0x22, 0x63);
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3b, 0x22, 0x63);
@@ -122,6 +124,13 @@ impl App {
             compare: 0,
             log_name: "play.log",
             log: None,
+        };
+        // LOKES_PAGE=opcoes|benchmark|logs: open on that page (for a shortcut of its own).
+        app.page = match std::env::var("LOKES_PAGE").unwrap_or_default().as_str() {
+            "opcoes" => Page::Opcoes,
+            "benchmark" => Page::Benchmark,
+            "logs" => Page::Logs,
+            _ => Page::Jogar,
         };
         app.reload_options();
         app.reload_runs();
@@ -231,41 +240,95 @@ impl App {
 
     // ---- pages ----
 
-    fn header(&mut self, ui: &mut egui::Ui) {
+    /// The bar on the left: the name, the pages, what is running.
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("LOKES").size(34.0).strong().color(PINK));
-            ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.label(RichText::new("port AMD do larp").color(TEXT));
-                ui.label(RichText::new("Nitidez · Ponte · Raio-X · VRS").small().color(CYAN));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(r) = &self.running {
-                    let secs = r.since.elapsed().as_secs();
-                    ui.label(RichText::new(format!("● {} rodando · {}:{:02}", r.what, secs / 60, secs % 60)).color(GOOD));
-                } else if let Some(e) = &self.last_exit {
-                    ui.label(RichText::new(e).color(DIM));
-                }
-            });
+            ui.label(RichText::new("LOKES").size(30.0).strong().color(PINK));
         });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            for (page, name) in [(Page::Jogar, "Jogar"), (Page::Opcoes, "Opções"), (Page::Benchmark, "Benchmark"), (Page::Logs, "Logs")] {
-                let selected = self.page == page;
-                let text = RichText::new(name).size(16.0).color(if selected { PINK } else { DIM });
-                if ui.selectable_label(selected, text).clicked() {
-                    self.page = page;
-                }
+        egui::Frame::default().fill(PINK).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+            ui.label(RichText::new("AMD EDITION").small().strong().color(BG));
+        });
+        ui.add_space(18.0);
+        for (page, icon, name) in [
+            (Page::Jogar, "▶", "Jogar"),
+            (Page::Opcoes, "⚙", "Opções"),
+            (Page::Benchmark, "⏱", "Benchmark"),
+            (Page::Logs, "☰", "Logs"),
+        ] {
+            let selected = self.page == page;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), egui::Sense::click());
+            let p = ui.painter();
+            if selected {
+                p.rect_filled(rect, 6.0, CARD);
+                p.rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())), 2.0, PINK);
+            } else if resp.hovered() {
+                p.rect_filled(rect, 6.0, CARD.gamma_multiply(0.6));
+            }
+            let color = if selected { PINK } else if resp.hovered() { TEXT } else { DIM };
+            p.text(rect.left_center() + Vec2::new(16.0, 0.0), egui::Align2::LEFT_CENTER, icon, egui::FontId::proportional(16.0), color);
+            p.text(rect.left_center() + Vec2::new(42.0, 0.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(16.0), if selected { TEXT } else { color });
+            if page == Page::Opcoes && !self.edits.is_empty() {
+                p.circle_filled(rect.right_center() - Vec2::new(14.0, 0.0), 5.0, PINK);
+            }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.page = page;
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new("GPL-3 · créditos no CREDITOS.txt").small().color(DIM));
+            ui.label(RichText::new("Nitidez · Ponte · Raio-X · VRS").small().color(CYAN));
+            if let Some(r) = &self.running {
+                let secs = r.since.elapsed().as_secs();
+                ui.label(RichText::new(format!("• {} · {}:{:02}", r.what, secs / 60, secs % 60)).color(GOOD));
+            } else if let Some(e) = &self.last_exit {
+                ui.label(RichText::new(e).small().color(DIM));
             }
         });
-        // The neon line under the tabs.
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, PURPLE);
+    }
+
+    /// The page's title and line under it, and the last message.
+    fn title(&self, ui: &mut egui::Ui, title: &str, sub: &str) {
+        ui.label(RichText::new(title).size(26.0).strong());
+        ui.label(RichText::new(sub).color(DIM));
         if let Some((text, bad)) = &self.message {
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             ui.label(RichText::new(text).color(if *bad { BAD } else { CYAN }));
         }
-        ui.add_space(6.0);
+        ui.add_space(10.0);
+    }
+
+    /// A setting's row: its name and help on the left, its control on the right.
+    fn row(ui: &mut egui::Ui, name: RichText, help: &str, control: impl FnOnce(&mut egui::Ui)) {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(name.size(15.0).strong());
+                if !help.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(help).small().color(DIM)).wrap());
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        });
+        ui.add_space(4.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, PANEL);
+        ui.add_space(4.0);
+    }
+
+    /// Buttons side by side, the chosen one lit: true when one was clicked, with `value` set to it.
+    fn segmented(ui: &mut egui::Ui, choices: &[&str], value: &mut String) -> bool {
+        let mut clicked = false;
+        // Right to left: the last choice first.
+        for c in choices.iter().rev() {
+            let on = value.as_str() == *c;
+            let b = egui::Button::new(RichText::new(*c).strong().color(if on { BG } else { TEXT })).fill(if on { PINK } else { PANEL });
+            if ui.add(b).clicked() && !on {
+                *value = (*c).to_owned();
+                clicked = true;
+            }
+        }
+        clicked
     }
 
     fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -341,48 +404,74 @@ impl App {
             if ui.button("Recarregar do arquivo").clicked() {
                 self.reload_options();
             }
-            ui.label(RichText::new(format!("{} mudança(s)", self.edits.len())).color(DIM));
+            ui.label(RichText::new(format!("{} mudança(s) não salva(s)", self.edits.len())).color(if self.edits.is_empty() { DIM } else { PINK }));
         });
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for group in options::GROUPS {
-                App::card(ui, |ui| {
-                    ui.label(RichText::new(group.title).size(17.0).strong().color(CYAN));
-                    egui::Grid::new(group.title).num_columns(2).spacing([20.0, 8.0]).min_col_width(240.0).show(ui, |ui| {
-                        for spec in group.specs {
-                            let current = self.value(spec.key);
-                            let changed = self.edits.iter().any(|(k, _)| k == spec.key);
-                            let name = RichText::new(spec.label).color(if changed { PINK } else { TEXT });
-                            let r = ui.label(name);
-                            if !spec.help.is_empty() {
-                                r.on_hover_text(spec.help);
-                            }
-                            let mut next = current.clone();
-                            match &spec.kind {
-                                options::Kind::Choice(choices) => {
-                                    egui::ComboBox::from_id_salt(spec.key).selected_text(&current).width(170.0).show_ui(ui, |ui| {
-                                        for c in choices.iter() {
-                                            ui.selectable_value(&mut next, (*c).to_owned(), *c);
-                                        }
-                                        if !choices.contains(&current.as_str()) {
-                                            ui.selectable_value(&mut next, current.clone(), current.as_str());
-                                        }
-                                    });
-                                }
-                                options::Kind::Text => {
-                                    ui.add(egui::TextEdit::singleline(&mut next).desired_width(170.0));
-                                }
-                            }
-                            if next != current {
-                                self.set(spec.key, next.trim().to_ascii_lowercase());
-                            }
-                            ui.end_row();
-                        }
-                    });
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // The preset: which one the options match now, if any.
+            let current = options::PRESETS.iter().position(|p| p.values.iter().all(|(k, v)| self.value(k) == *v));
+            App::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Predefinição gráfica").size(17.0).strong());
+                    let (text, color) = match current {
+                        Some(i) if i == 1 => ("• Recomendado", GOOD),
+                        Some(_) => ("• Predefinição", CYAN),
+                        None => ("• Personalizado", DIM),
+                    };
+                    ui.label(RichText::new(text).small().color(color));
                 });
-                ui.add_space(8.0);
+                ui.label(RichText::new("Ajusta upscaler, VRS e perfil de uma vez. Dá para mudar cada um abaixo.").small().color(DIM));
+                ui.add_space(6.0);
+                ui.columns(options::PRESETS.len(), |cols| {
+                    for (i, p) in options::PRESETS.iter().enumerate() {
+                        let on = current == Some(i);
+                        let b = egui::Button::new(RichText::new(p.name).size(16.0).strong().color(if on { BG } else { TEXT }))
+                            .fill(if on { PINK } else { PANEL })
+                            .stroke(Stroke::new(1.0_f32, if on { PINK } else { PURPLE.gamma_multiply(0.5) }))
+                            .min_size(Vec2::new(cols[i].available_width(), 44.0));
+                        if cols[i].add(b).on_hover_text(p.help).clicked() {
+                            for (k, v) in p.values {
+                                self.set(k, (*v).to_owned());
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            for group in options::GROUPS {
+                ui.label(RichText::new(group.title.to_uppercase()).small().strong().color(CYAN));
+                App::card(ui, |ui| {
+                    for spec in group.specs {
+                        let current = self.value(spec.key);
+                        let changed = self.edits.iter().any(|(k, _)| k == spec.key);
+                        let name = RichText::new(spec.label).color(if changed { PINK } else { TEXT });
+                        let mut next = current.clone();
+                        App::row(ui, name, spec.help, |ui| match &spec.kind {
+                            options::Kind::Choice(choices) if choices.len() <= 4 && choices.contains(&current.as_str()) => {
+                                App::segmented(ui, choices, &mut next);
+                            }
+                            options::Kind::Choice(choices) => {
+                                egui::ComboBox::from_id_salt(spec.key).selected_text(&current).width(190.0).show_ui(ui, |ui| {
+                                    for c in choices.iter() {
+                                        ui.selectable_value(&mut next, (*c).to_owned(), *c);
+                                    }
+                                    if !choices.contains(&current.as_str()) {
+                                        ui.selectable_value(&mut next, current.clone(), current.as_str());
+                                    }
+                                });
+                            }
+                            options::Kind::Text => {
+                                ui.add(egui::TextEdit::singleline(&mut next).desired_width(190.0));
+                            }
+                        });
+                        if next != current {
+                            self.set(spec.key, next.trim().to_ascii_lowercase());
+                        }
+                    }
+                });
+                ui.add_space(10.0);
             }
-            ui.label(RichText::new("Passe o mouse no nome de uma opção para ver o que ela faz. Rosa = mudado e ainda não salvo.").small().color(DIM));
+            ui.label(RichText::new("Rosa = mudado e ainda não salvo. Ao jogar, as mudanças são salvas sozinhas.").small().color(DIM));
         });
     }
 
@@ -427,13 +516,13 @@ impl App {
         let names: Vec<String> = self.runs.iter().map(label).collect();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Antes:").color(DIM));
-            egui::ComboBox::from_id_salt("base").selected_text(names.get(self.base).cloned().unwrap_or_default()).width(330.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("base").selected_text(names.get(self.base).cloned().unwrap_or_default()).width(290.0).show_ui(ui, |ui| {
                 for (i, n) in names.iter().enumerate() {
                     ui.selectable_value(&mut self.base, i, n);
                 }
             });
             ui.label(RichText::new("Depois:").color(DIM));
-            egui::ComboBox::from_id_salt("compare").selected_text(names.get(self.compare).cloned().unwrap_or_default()).width(330.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("compare").selected_text(names.get(self.compare).cloned().unwrap_or_default()).width(290.0).show_ui(ui, |ui| {
                 for (i, n) in names.iter().enumerate() {
                     ui.selectable_value(&mut self.compare, i, n);
                 }
@@ -503,24 +592,25 @@ impl App {
         if let Some(first) = &log.first {
             ui.label(RichText::new(format!("Sessão de {} UTC", first.replace('T', " "))).color(DIM));
         }
-        ui.horizontal_wrapped(|ui| {
-            let stat = |ui: &mut egui::Ui, title: &str, value: String, color: Color32| {
-                egui::Frame::default().fill(CARD).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                    ui.set_min_width(130.0);
-                    ui.label(RichText::new(title).small().color(DIM));
-                    ui.label(RichText::new(value).size(22.0).strong().color(color));
+        let mut stats: Vec<(&str, String, Color32)> = Vec::new();
+        if let Some((avg, min, _)) = log.fps_stats() {
+            stats.push(("fps médio no mundo", format!("{avg:.1}"), PINK));
+            stats.push(("pior trecho (5 s)", format!("{min:.1}"), CYAN));
+            stats.push(("tempo a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) * 100.0), GOOD));
+        }
+        stats.push(("travadas (>60 ms)", log.hitches.len().to_string(), if log.hitches.len() > 10 { BAD } else { TEXT }));
+        if let Some((used, budget)) = log.memory {
+            stats.push(("VRAM usada / limite", format!("{:.1}/{:.1} GB", used as f64 / 1024.0, budget as f64 / 1024.0), if used > budget { BAD } else { TEXT }));
+        }
+        stats.push(("guarda de VRAM", if log.pressure > 0 { "ligada".to_owned() } else { "—".to_owned() }, TEXT));
+        ui.columns(stats.len(), |cols| {
+            for (col, (title, value, color)) in cols.iter_mut().zip(&stats) {
+                egui::Frame::default().fill(CARD).inner_margin(egui::Margin::same(10)).show(col, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(*title).small().color(DIM));
+                    ui.label(RichText::new(value).size(20.0).strong().color(*color));
                 });
-            };
-            if let Some((avg, min, _)) = log.fps_stats() {
-                stat(ui, "fps médio no mundo", format!("{avg:.1}"), PINK);
-                stat(ui, "pior trecho (5 s)", format!("{min:.1}"), CYAN);
-                stat(ui, "tempo a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) * 100.0), GOOD);
             }
-            stat(ui, "travadas (>60 ms)", log.hitches.len().to_string(), if log.hitches.len() > 10 { BAD } else { TEXT });
-            if let Some((used, budget)) = log.memory {
-                stat(ui, "VRAM (usada / limite)", format!("{:.1}/{:.1} GB", used as f64 / 1024.0, budget as f64 / 1024.0), if used > budget { BAD } else { TEXT });
-            }
-            stat(ui, "guarda de VRAM", if log.pressure > 0 { "ligada".to_owned() } else { "—".to_owned() }, TEXT);
         });
         ui.add_space(6.0);
         App::card(ui, |ui| {
@@ -536,8 +626,11 @@ impl App {
                     let top = stages.iter().map(|s| s.1).fold(0.0_f64, f64::max).max(0.001);
                     for (name, ms) in stages.iter().take(10) {
                         ui.horizontal(|ui| {
-                            ui.add_sized([300.0, 18.0], egui::Label::new(RichText::new(name).small()));
-                            let w = (ui.available_width() - 70.0).max(10.0) * (*ms / top) as f32;
+                            ui.allocate_ui_with_layout(Vec2::new(250.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.set_width(250.0);
+                                ui.label(RichText::new(name).small());
+                            });
+                            let w = (ui.available_width() - 60.0).max(10.0) * (*ms / top) as f32;
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(w.max(2.0), 12.0), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 3.0, PURPLE);
                             ui.label(RichText::new(format!("{ms:.2}")).small().strong());
@@ -599,13 +692,29 @@ impl eframe::App for App {
         if self.running.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
-            self.header(ui);
+        egui::SidePanel::left("nav")
+            .exact_width(210.0)
+            .resizable(false)
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin::same(14)))
+            .show(ctx, |ui| self.sidebar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::symmetric(26, 20))).show(ctx, |ui| {
             match self.page {
-                Page::Jogar => self.page_jogar(ui),
-                Page::Opcoes => self.page_opcoes(ui),
-                Page::Benchmark => self.page_benchmark(ui),
-                Page::Logs => self.page_logs(ui),
+                Page::Jogar => {
+                    self.title(ui, "Jogar", "Abre o jogo com as opções do Lokes, numa janela do PowerShell com o log.");
+                    self.page_jogar(ui);
+                }
+                Page::Opcoes => {
+                    self.title(ui, "Opções", "Tudo do options.ini, sem abrir o arquivo.");
+                    self.page_opcoes(ui);
+                }
+                Page::Benchmark => {
+                    self.title(ui, "Benchmark", "A mesma rota do VIrage toda vez: compare duas versões ou duas configurações.");
+                    self.page_benchmark(ui);
+                }
+                Page::Logs => {
+                    self.title(ui, "Logs", "A última sessão: fps, travadas, VRAM e o Raio-X.");
+                    self.page_logs(ui);
+                }
             }
         });
     }
