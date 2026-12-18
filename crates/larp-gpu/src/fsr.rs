@@ -401,6 +401,44 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
+/// When FSR's history was last added to, in microseconds plus one ([`crate::host::now_us`]; zero
+/// for never): the first dispatch more than [`PAUSE_US`] later restarts it (a pause or a menu; the
+/// history would carry smears of what was on screen before). `LARP_UPSCALER_PAUSE_RESET=0` turns it
+/// off (clancy e942f82).
+struct LastRun(AtomicU64);
+
+static LAST_RUN: LastRun = LastRun(AtomicU64::new(0));
+
+/// A second: past it the history is too old to reproject from.
+const PAUSE_US: u64 = 1_000_000;
+
+impl LastRun {
+    fn stale(&self, now_us: u64) -> bool {
+        pause_reset() && stale_at(self.0.load(Relaxed), now_us)
+    }
+
+    fn ran(&self, now_us: u64) {
+        self.0.store(now_us.saturating_add(1), Relaxed);
+    }
+}
+
+/// Whether a history last added to at `stamp` (zero for never) is older than [`PAUSE_US`] at
+/// `now_us`; one stamped after `now_us` was read (by another thread) is not.
+fn stale_at(stamp: u64, now_us: u64) -> bool {
+    stamp != 0 && now_us.saturating_sub(stamp - 1) > PAUSE_US
+}
+
+/// `LARP_UPSCALER_PAUSE_RESET` (on unless an off word), read once.
+fn pause_reset() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = std::env::var("LARP_UPSCALER_PAUSE_RESET")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        tracing::info!(on = !off, "upscaler: the history restarts after more than a second unused (LARP_UPSCALER_PAUSE_RESET)");
+        !off
+    })
+}
+
 /// What the card's time in a dispatch of `library`'s upscaler goes under
 /// (`crate::cardzones`).
 pub(crate) fn card_name(library: ffx::Library) -> &'static str {
@@ -450,6 +488,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             .collect();
         let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
         let mut result = None;
+        let mut restarted = title.reset != 0;
         if missing.is_empty() {
             let mut d = title;
             d.header.next = std::ptr::null_mut();
@@ -466,6 +505,15 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
+            // A pause or a menu: the history is of a frame long gone (clancy e942f82).
+            if d.reset == 0 && LAST_RUN.stale(crate::host::now_us()) {
+                d.reset = 1;
+                static SAID: AtomicU64 = AtomicU64::new(0);
+                if SAID.fetch_add(1, Relaxed) < 3 {
+                    tracing::info!("upscaler (FidelityFX): history restarted after more than a second unused (said 3 times at most)");
+                }
+            }
+            restarted = d.reset != 0;
             if runtime.library == ffx::Library::Amd {
                 if let Some(pre_exposure) = pre_exposure_override() {
                     d.pre_exposure = pre_exposure;
@@ -512,6 +560,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             return;
         }
         EVALUATED.fetch_add(1, Relaxed);
+        LAST_RUN.ran(crate::host::now_us());
         code = ffx::OK;
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
@@ -525,7 +574,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
-                reset: title.reset != 0,
+                reset: restarted,
                 planes: title.planes,
                 fov: title.fov,
                 depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
@@ -560,7 +609,17 @@ pub(crate) fn report(frames: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_pre_exposure, parse_without_auto_exposure};
+    use super::{parse_pre_exposure, parse_without_auto_exposure, stale_at};
+
+    #[test]
+    fn a_dispatch_over_a_second_after_the_last_restarts_the_history() {
+        assert!(!stale_at(0, 9_000_000), "never ran: no pause");
+        let stamp = 9_000_000 + 1;
+        assert!(!stale_at(stamp, 9_016_000));
+        assert!(!stale_at(stamp, 10_000_000), "exactly a second");
+        assert!(stale_at(stamp, 10_000_001));
+        assert!(!stale_at(stamp, 8_000_000), "stamped after the clock was read");
+    }
 
     #[test]
     fn auto_exposure_override_only_disables_explicitly() {

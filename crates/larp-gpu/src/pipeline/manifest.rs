@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 68] = [
+const RUNTIME_ONLY: [&str; 69] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -162,6 +162,8 @@ const RUNTIME_ONLY: [&str; 68] = [
     "LARP_DSTORAGE_PRIORITY",
     // Whether an ended thread gives back its unused staging slots: no pipeline.
     "LARP_STAGED_EXIT_RETURN",
+    // The upscaler's history restart after a pause: no pipeline.
+    "LARP_UPSCALER_PAUSE_RESET",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
