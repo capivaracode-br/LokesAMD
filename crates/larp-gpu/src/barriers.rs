@@ -989,6 +989,11 @@ pub(crate) enum Wait {
     /// After the clamp's dispatch, before the executions read its scratch
     /// (`crate::indirect`).
     ClampAfter,
+    /// After a dispatch of the distant windows' emissive culling
+    /// (`CS_DistanceWindowEmissivesCulling`, [`WINDOW_CULL_HASH`]), before
+    /// any later work reads the visibility list and draw arguments it writes
+    /// ([`after_compute`], clancy af36e19).
+    WindowVisibility,
     /// Before a copy on the card (`crate::list` `copy_owned`, the texture
     /// and buffer copies of memory the GPU owns).
     CopyBefore,
@@ -1021,6 +1026,10 @@ impl Wait {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
             },
+            Wait::WindowVisibility => Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+                access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
+            },
             Wait::CopyBefore => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
             Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
             Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
@@ -1033,6 +1042,7 @@ impl Wait {
     fn name(self) -> &'static str {
         match self {
             Wait::ClampAfter => "after a clamp",
+            Wait::WindowVisibility => "after the distant windows' culling",
             Wait::CopyBefore => "before a copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
             Wait::CopyAfter => "after a copy on the card",
@@ -1044,12 +1054,55 @@ impl Wait {
     fn site(self) -> usize {
         match self {
             Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
+            Wait::WindowVisibility => stats::SITE_WINDOW_VISIBILITY,
             Wait::CopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::CopyAfter => stats::SITE_COPY_AFTER,
             Wait::Dump => stats::SITE_DUMP,
         }
     }
+}
+
+/// `CS_DistanceWindowEmissivesCulling`: culls the distant windows' emissive
+/// cards on the GPU, writing the visibility list and the draw arguments the
+/// draws after it read.
+pub(crate) const WINDOW_CULL_HASH: &str = "a1f6cdf8874960a9";
+
+/// Whether a global barrier follows each dispatch of the distant windows'
+/// culling ([`Wait::WindowVisibility`]): `LARP_WINDOW_CULL_BARRIER`, on
+/// unless set to an off word. Without it the work after the dispatch could
+/// read the visibility list and draw arguments before the dispatch wrote
+/// them: windows at night that flicker or are missing.
+fn window_cull_barrier_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = std::env::var("LARP_WINDOW_CULL_BARRIER")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        tracing::info!(on = !off, "a global barrier after the distant windows' culling dispatch (LARP_WINDOW_CULL_BARRIER)");
+        !off
+    })
+}
+
+/// The wait of the layer's own that follows a dispatch, direct or indirect,
+/// of the compute program `hash`, if any.
+pub(crate) fn after_compute(hash: &str) -> Option<Wait> {
+    after_compute_for(hash, window_cull_barrier_on)
+}
+
+/// [`after_compute`] with the switch's reading given (read only for the
+/// culling's program).
+fn after_compute_for(hash: &str, on: impl FnOnce() -> bool) -> Option<Wait> {
+    (hash == WINDOW_CULL_HASH && on()).then_some(Wait::WindowVisibility)
+}
+
+#[test]
+fn the_window_culling_is_followed_by_a_wait_for_everything_after_unless_switched_off() {
+    assert!(after_compute_for(WINDOW_CULL_HASH, || true) == Some(Wait::WindowVisibility));
+    let b = Wait::WindowVisibility.global();
+    assert_eq!(b.sync, [SYNC_COMPUTE_SHADING, SYNC_ALL]);
+    assert_eq!(b.access, [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON]);
+    assert!(after_compute_for(WINDOW_CULL_HASH, || false).is_none());
+    assert!(after_compute_for("577248728544d74b", || panic!("read")).is_none());
 }
 
 /// Records the wait `wait` of the layer's own into `list`: its global
@@ -1712,7 +1765,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_IN: usize = 31;
     pub(crate) const TWINS_OUT: usize = 32;
     pub(crate) const TWINS_NOT: usize = 33;
-    const COUNTERS: usize = 34;
+    pub(crate) const SITE_WINDOW_VISIBILITY: usize = 34;
+    const COUNTERS: usize = 35;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).

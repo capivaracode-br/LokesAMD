@@ -4483,6 +4483,7 @@ impl State {
                 unsafe { list.list.Dispatch(x, y, z) }
             }
         }
+        order_compute_output(list, p);
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -7205,6 +7206,9 @@ impl State {
                 )
             }
         };
+        if kind == DISPATCH {
+            order_compute_output(list, p);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -7958,6 +7962,19 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
         // SAFETY: an open list on a device that supports depth bounds.
         unsafe { l1.OMSetDepthBounds(min, max) };
     }
+}
+
+/// After a dispatch, direct or indirect, of `pipeline`: the wait of the
+/// layer's own its program's writes need before later work reads them
+/// (`crate::barriers::after_compute`), if any (clancy af36e19).
+fn order_compute_output(list: &HostList, pipeline: &crate::pipeline::host::HostPipeline) {
+    let hash = pipeline.stages.first().map(|s| &*s.shader.hash);
+    let Some(wait) = hash.and_then(crate::barriers::after_compute) else {
+        return;
+    };
+    crate::barriers::wait(list, wait);
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| tracing::info!("distant windows: a global barrier after their culling dispatch"));
 }
 
 /// The parts a direct dispatch of `groups` thread groups runs in, each at
