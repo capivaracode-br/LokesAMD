@@ -79,6 +79,10 @@ pub(crate) enum Place {
     Wait,
     /// The frame event wait (`frame::wait`, sleeping to the tick).
     FrameWait,
+    /// Inside `texture_send`: the mip handles' copies (`Host::mips_send`).
+    MipsSend,
+    /// Inside `texture_send`: the texture events' drain (`Host::texture_drain`).
+    TextureDrain,
 }
 
 /// A wait or host call inside a place ([`within`]).
@@ -101,7 +105,7 @@ thread_local! {
 }
 
 /// The places and stages, for [`SUMS`].
-const PLACES: usize = Place::FrameWait as usize + 1;
+const PLACES: usize = Place::TextureDrain as usize + 1;
 /// Raio-X CPU since the last report, per place or stage: nanoseconds, times entered.
 static SUMS: [[AtomicU64; 2]; PLACES] = [const { [const { AtomicU64::new(0) }; 2] }; PLACES];
 
@@ -147,6 +151,8 @@ fn name(place: Place) -> &'static str {
         Place::Signal => "the title's queue Signal",
         Place::Wait => "the title's queue Wait",
         Place::FrameWait => "frame event wait",
+        Place::MipsSend => "texture_send: mip handles' copies",
+        Place::TextureDrain => "texture_send: texture events' drain",
     }
 }
 
@@ -154,7 +160,8 @@ const ALL: [Place; PLACES] = [
     Place::Lock, Place::Plan, Place::Blocked, Place::Sweep, Place::Begin, Place::AskOnce, Place::Steps,
     Place::Preludes, Place::Flush, Place::Snapshots, Place::PiecesSend, Place::TextureSend, Place::SmallSend,
     Place::CardBefore, Place::Execute, Place::After, Place::Sync, Place::Queue, Place::Join, Place::Most,
-    Place::Land, Place::Release, Place::Present, Place::Signal, Place::Wait, Place::FrameWait,
+    Place::Land, Place::Release, Place::Present, Place::Signal, Place::Wait, Place::FrameWait, Place::MipsSend,
+    Place::TextureDrain,
 ];
 
 /// Raio-X CPU: the sums since the last report, `frames` being the frames of that time
@@ -215,6 +222,8 @@ fn of(place: Place) -> Zone {
         Place::Signal => at!("the title's queue Signal"),
         Place::Wait => at!("the title's queue Wait"),
         Place::FrameWait => at!("frame event wait"),
+        Place::MipsSend => at!("texture_send: mip handles' copies"),
+        Place::TextureDrain => at!("texture_send: texture events' drain"),
     })
 }
 

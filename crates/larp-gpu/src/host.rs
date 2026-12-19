@@ -1955,7 +1955,8 @@ pub fn on_frame_thread(start: fn()) {
 
 /// Called first by each of the layer's frame threads: the relay, its
 /// helper and the lander, the memory value watcher, the shadow refresh
-/// workers, the texture thread, the frame pacer. The layer's other
+/// workers, the texture thread, the mip handles' thread that makes their
+/// textures ahead, the frame pacer. The layer's other
 /// threads (pipeline compiles, writers, watchers, the window) do not call
 /// it.
 pub(crate) fn frame_thread() {
@@ -7777,8 +7778,12 @@ impl Host {
         let _zone = larp_tracy::zone!("texture_send");
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
-        self.mips_send(number);
+        {
+            let _zones = crate::submitzones::enter(crate::submitzones::Place::MipsSend);
+            self.mips_send(number);
+        }
         if let Some(drained) = crate::texevents::take() {
+            let _zones = crate::submitzones::enter(crate::submitzones::Place::TextureDrain);
             self.texture_drain(number, drained);
         }
         let due = crate::texevents::due();
