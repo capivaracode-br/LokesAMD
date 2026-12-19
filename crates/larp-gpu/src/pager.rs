@@ -1166,6 +1166,11 @@ unsafe fn chunk(map: *mut u8, i: usize) -> *mut u64 {
 /// `physical_count` at +1, the base at +8, the chunks from +16), alive and
 /// the caller's for the call.
 pub unsafe fn alloc_map(map: *mut u8) -> bool {
+    // SAFETY: by the contract.
+    if unsafe { refused_at_the_gate(map) } {
+        refusal_streak(false);
+        return false;
+    }
     let t = Locked::take();
     // SAFETY: by the contract.
     let done = unsafe { alloc_map_locked(&t, map) };
@@ -1209,6 +1214,92 @@ fn refusal_streak(done: bool) {
     });
 }
 
+/// The title's estimate of a map before any hand-out: the slots of its
+/// small chunks (4 KiB each, summed in 32 bits), and in all its blocks by
+/// their 64 KiB with those slots by the 64 KiB pages they would fill together.
+///
+/// # Safety
+/// As [`alloc_map`].
+unsafe fn map_total(map: *mut u8) -> (u32, u64) {
+    // SAFETY: the map's header and chunks, by the contract.
+    let count = unsafe { usize::from(map.read()) + usize::from(map.add(1).read()) };
+    let (mut slots, mut blocks) = (0u32, 0u64);
+    for i in 0..count {
+        // SAFETY: as above.
+        let s = unsafe { chunk(map, i).add(2).read_unaligned() };
+        if s.wrapping_add(4095) < 0x10000 {
+            slots = slots.wrapping_add((s.wrapping_add(4095) & 0xF000) as u32);
+        } else {
+            blocks = blocks.wrapping_add(round64k(s));
+        }
+    }
+    (slots, blocks.wrapping_add(u64::from(slots.wrapping_add(0xFFFF) & 0xFFFF_0000)))
+}
+
+/// Portão de recusas (Lokes): hand-outs refused without the title's lock, since the start.
+static GATED: AtomicU64 = AtomicU64::new(0);
+
+/// `LARP_REFUSAL_GATE` (on unless an off word), read once and said.
+fn refusal_gate_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = std::env::var("LARP_REFUSAL_GATE")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        tracing::info!(
+            on = !off,
+            "streamed memory: a hand-out that cannot fit under the budget at rest is refused without the title's \
+             lock (LARP_REFUSAL_GATE)"
+        );
+        !off
+    })
+}
+
+/// Whether the budget is at rest: lowered, at the lowered figure, out of the title's streaming pause, with no
+/// pause ceiling or pause line pending. There [`Locked::settle`] changes nothing and [`Locked::lend`] lends nothing,
+/// so a hand-out that does not fit is refused by the locked path as it is here.
+fn budget_at_rest(lowered: u64, budget: u64, ceiling: u64, pause_said: u8, pause: bool) -> bool {
+    lowered != 0 && budget == lowered && ceiling == 0 && pause_said == 0 && !pause
+}
+
+/// Whether `total` bytes more do not fit under the budget at rest ([`budget_at_rest`]).
+fn gate_refuses(used: u64, total: u64, budget: u64, at_rest: bool) -> bool {
+    at_rest && used.checked_add(total).is_none_or(|need| need > budget)
+}
+
+/// A hand-out refused before the title's lock is taken: with the pool full at a budget at rest, the title asks
+/// again and again for loads that cannot fit (millions a minute in a drive on an 8 GB card), and each took the lock
+/// its own streaming threads need to free and load. The counters are read without the lock (eight bytes each, as
+/// the log reads them): a free that lands meanwhile only means the title's next ask, a moment later, finds it. As
+/// the locked path, the title's starved flag is set and the refusal counted. True: refused.
+///
+/// # Safety
+/// As [`alloc_map`].
+unsafe fn refused_at_the_gate(map: *mut u8) -> bool {
+    if !refusal_gate_on() {
+        return false;
+    }
+    let Some(t) = TITLE.get() else { return false };
+    // SAFETY: the title's counters and pause byte, read without its lock, as `title_use` does for the log.
+    let (used, budget, pause) = unsafe {
+        let pause = stream_loan_on() && t.pause != 0 && (t.pause as *const u8).read_volatile() & STREAMING_PAUSE != 0;
+        ((t.used as *const u64).read_volatile(), (t.budget as *const u64).read_volatile(), pause)
+    };
+    let at_rest = budget_at_rest(LOWERED.load(Relaxed), budget, CEILING.load(Relaxed), PAUSE_SAID.load(Relaxed), pause);
+    if !at_rest {
+        return false;
+    }
+    // SAFETY: by the contract.
+    let (_, total) = unsafe { map_total(map) };
+    if !gate_refuses(used, total, budget, at_rest) {
+        return false;
+    }
+    // SAFETY: the title's flag, a byte in its image (as `Locked::starve`).
+    unsafe { (t.starved as *mut u8).write_volatile(1) };
+    refuse(REFUSED_BUDGET, total);
+    GATED.fetch_add(1, Relaxed);
+    true
+}
+
 /// [`alloc_map`] under the title's lock, `t`.
 ///
 /// # Safety
@@ -1219,19 +1310,8 @@ unsafe fn alloc_map_locked(t: &Locked, map: *mut u8) -> bool {
     let count = virtuals + physicals;
     // SAFETY: as above.
     let size = |i: usize| unsafe { chunk(map, i).add(2).read_unaligned() };
-    // The title's estimate before any hand-out: blocks by their 64 KiB, the
-    // slots of the small chunks (4 KiB each, summed in 32 bits) by the 64
-    // KiB pages they would fill together.
-    let (mut slots, mut blocks) = (0u32, 0u64);
-    for i in 0..count {
-        let s = size(i);
-        if s.wrapping_add(4095) < 0x10000 {
-            slots = slots.wrapping_add((s.wrapping_add(4095) & 0xF000) as u32);
-        } else {
-            blocks = blocks.wrapping_add(round64k(s));
-        }
-    }
-    let total = blocks.wrapping_add(u64::from(slots.wrapping_add(0xFFFF) & 0xFFFF_0000));
+    // SAFETY: as above.
+    let (_, total) = unsafe { map_total(map) };
     t.settle();
     // As the budget stands before any loan of this map's (for the map, or
     // for a new small page of it): a map refused after them takes them back.
@@ -1766,6 +1846,10 @@ pub(crate) fn line(frames: f64) {
         let from = BUDGET_FROM.load(Relaxed);
         let words = budget_from(from);
         tracing::info!("{}", refusals_line(r, since, used, budget, words));
+        let gated = GATED.load(Relaxed);
+        if gated > 0 {
+            tracing::info!(gated, "streamed memory: refusals at the gate, without the title's lock, since the start (LARP_REFUSAL_GATE)");
+        }
         if starved_by_asked_budget(r, from) && !STARVED_SAID.swap(true, Relaxed) {
             tracing::warn!("{}", starved_line(r, since, budget));
         }
@@ -2001,6 +2085,21 @@ mod tests {
             r.note(t0 + 3 * REFUSALS_EVERY, refused(0, 0, 2, 128 << 10)),
             Some((refused(0, 0, 2, 128 << 10), Some(2 * REFUSALS_EVERY)))
         );
+    }
+
+    #[test]
+    fn the_gate_refuses_only_at_rest_and_only_what_cannot_fit() {
+        let (lowered, mb) = (2500u64 << 20, 1u64 << 20);
+        assert!(budget_at_rest(lowered, lowered, 0, 0, false));
+        assert!(!budget_at_rest(0, lowered, 0, 0, false), "no budget lowered");
+        assert!(!budget_at_rest(lowered, lowered + mb, 0, 0, false), "a loan still out");
+        assert!(!budget_at_rest(lowered, lowered, 3977 << 20, 0, false), "a pause's ceiling");
+        assert!(!budget_at_rest(lowered, lowered, 0, 1, false), "a pause line to say");
+        assert!(!budget_at_rest(lowered, lowered, 0, 0, true), "in the streaming pause");
+        assert!(gate_refuses(lowered - mb, 2 * mb, lowered, true));
+        assert!(!gate_refuses(lowered - 2 * mb, 2 * mb, lowered, true), "fits exactly");
+        assert!(!gate_refuses(lowered, 64 << 10, lowered, false), "not at rest: the locked path decides");
+        assert!(gate_refuses(u64::MAX, 1, lowered, true), "overflow refused as the locked path does");
     }
 
     #[test]

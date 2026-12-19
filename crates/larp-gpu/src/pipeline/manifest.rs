@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 70] = [
+const RUNTIME_ONLY: [&str; 71] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -166,6 +166,8 @@ const RUNTIME_ONLY: [&str; 70] = [
     "LARP_UPSCALER_PAUSE_RESET",
     // A barrier after the distant windows' culling dispatch: no pipeline.
     "LARP_WINDOW_CULL_BARRIER",
+    // The stream pager's refusals without the title's lock: no pipeline.
+    "LARP_REFUSAL_GATE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
