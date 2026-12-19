@@ -1,31 +1,40 @@
-Lokes - port do larp otimizado pra AMD (base: larp v1.2.4-amd + ajustes proprios)
-Creditos de tudo que veio de outros projetos: CREDITOS.txt
+Lokes 1.0 - port do larp otimizado pra AMD (base: LarpCity / larp v1.2.4-amd + tecnologias proprias)
+Creditos de tudo que veio de outros projetos: CREDITOS.txt. Licenca GPL-3: o codigo de cada versao
+esta em github.com/luispauloi72d-ai/LokesAMD (a tag da versao).
+
+Este pacote NAO traz nenhum arquivo do jogo: voce precisa da sua propria copia (1.0.2.1).
 Perfil AMD: Ryzen 5000 em diante, Radeon RX 6000 em diante (8 GB de VRAM ou mais).
 
 1. configure.cmd   uma vez: pede a pasta do jogo (a que tem game_scarlett_master.exe).
-2. series-x.cmd    inicia o jogo como Xbox Series X.
-   series-s.cmd    o mesmo, como Xbox Series S (melhor em placa de 8 GB).
-                   Os dois mantem o video de abertura com -Intro: series-x.cmd -Intro
+2. Lokes.exe       o launcher: Jogar (Series S ou X), Opcoes, Benchmark e Logs.
+   Sem o app:      series-s.cmd (melhor em placa de 8 GB) ou series-x.cmd.
 
-options.ini        lido a cada partida; cada linha explica a sua. Ja vem no perfil AMD:
-                   - stream_budget = auto e kept_mips_mb = auto: memoria pela VRAM da placa
-                     (numa placa de 8 GB: streaming 2000 MB, mips guardados ate 512 MB)
-                   - dstorage_workers = auto: threads de streaming pelos nucleos do Ryzen
-                   - async_compute = on, pipeline_workers = max, staging do DirectStorage em 128 MB
-                   - log_memoria = on: o uso de VRAM por parte, em logs\play.log
-                   Na abertura, a janela mostra o que o auto escolheu (VRAM, mips, dstorage).
+A primeira partida traduz todos os shaders: de 20 a 60 minutos, uma vez so. Nao feche no meio.
+
+options.ini        lido a cada partida; o Lokes.exe muda tudo por menus, ou edite (cada linha explica
+                   a sua). Ja vem no perfil AMD: stream_budget = auto (2500 MB numa placa de 8 GB),
+                   dstorage_workers = auto, perfil_grafico e texturas pela VRAM.
+
+Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
+  Ponte              o heap grafico na memoria da placa, escrito direto pelo processador (precisa de
+                     Resizable BAR / Smart Access Memory ligado na BIOS)
+  Portao de recusas  pedidos de streaming que nao cabem sao recusados sem travar o jogo
+  Guarda de VRAM     passou do limite da placa: texturas um nivel abaixo ate sobrar espaco
+  Nitidez            anti-ghosting na geracao de quadros do FSR (nitidez = on)
+  VRS                sombreamento variavel por contraste e movimento (vrs = on/forte, desligado)
+  Raio-X             mede placa e processador etapa por etapa no log (raio_x = on, desligado)
+  Chuva              correcao da chuva no mundo aberto (chuva = on, desligado)
+
+benchmark.cmd      a rota do VIrage (github.com/VIrage-bench/VIrage, GPL-3), igual toda vez: coloque o
+                   codigo do VIrage em virage\ e instale o uv (winget install --id astral-sh.uv -e).
+                   O Lokes.exe roda e compara os testes na aba Benchmark.
 
 update-from-old-folder.cmd   numa pasta nova: traz de uma pasta larp antiga os saves (data\),
                    o cache, o game-dir.txt, o controls.ini e o options.ini (se ainda servir).
 controls.example.ini   copie como controls.ini para mudar as teclas de mouse e teclado.
 2b-Optional-Defender-Exclusion-RunAsAdmin.bat   opcional: tira o cache de pipelines da varredura do
-                   Windows Defender (primeira partida um pouco mais rapida). Clique direito > Executar
-                   como administrador.
+                   Windows Defender. Clique direito > Executar como administrador.
 
 No jogo: F9 painel de desempenho, F10 menu (FSR, geracao de quadros, Anti-Lag 2), F7 primeira pessoa.
-
-A primeira partida traduz todos os shaders: 20 a 30 minutos, uma vez.
 O que a partida grava fica aqui: cache\ (shaders traduzidos), data\ (saves e ajustes), logs\play.log.
-Para relatar um problema: logs\play.log.
-
-Resizable BAR / Smart Access Memory ligado na BIOS ajuda (B550/X570, ou B450/X470 com BIOS atualizada).
+Para relatar um problema: abra uma issue no GitHub com o logs\play.log.
