@@ -20,12 +20,18 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 | **Raio-X** | Per-pass GPU timing in the log, to find what is heavy | `raio_x = on` |
 | **Refusal yield** | A title thread refused memory again and again gives its core away, so streaming keeps up while driving | always (`LARP_REFUSAL_YIELD=0`) |
 | **Rain fix** | Falling rain in free roam (VODKA / Enlil / KetcappDev) | `chuva = on` |
+| **Ponte** | The fed graphics heap lives in CPU-mapped card memory (GPU_UPLOAD, needs Resizable BAR / SAM), with no copy-queue copies | on by default |
+| **Refusal gate** | With the streaming pool full, the millions of asks a minute that cannot fit are refused before the title's lock is taken | on by default |
+| **VRAM reservation** (1.1) | On cards up to 10 GB the title's memory is reserved with Windows, which moves it off the card last (from Clancy 1.10) | on by default (`LARP_VRAM_RESERVE=0`) |
+| **Present queue** (1.1) | With frame generation, generated pictures are shown from a high-priority queue of their own instead of waiting behind the title's next frame | on with frame generation (`LARP_PRESENT_QUEUE=0`) |
+| **Frame generation up to 6x** (1.1) | 2x through AMD's FSR; 3x to 6x through MVFG, larp's own generator that runs on any card | `frame_generation = 4x`, `frame_generator = auto` |
+| **Lokes panel and F10** (1.1) | F9: a full size with the Lokes section, a Limit row (Shaders, VRAM, GPU or CPU) and CPU use. F10: VRS and Nitidez change while playing; "Record 60 s of fps" writes `logs\lokes-fps-*.csv` | F9 / F10 |
 | Tuned defaults | Stream budget by VRAM size, low-RAM mode on 16 GB PCs, recording thread priority, fat LTO + x86-64-v3 build | automatic |
 
 ## Requirements
 
 - Windows 10/11 x64, a CPU with AVX2 (Ryzen 1000+, Intel 4th gen+)
-- AMD Radeon RX 6000 or newer (RDNA 2+) is the tested target; NVIDIA works through upstream larp, Lokes-specific tuning is in progress
+- AMD Radeon RX 6000 or newer (RDNA 2+) is the tested target; NVIDIA works, with Clancy's NVIDIA-only fixes (RTX 50 render targets, HDR10 in DLSS FG, driver cache warm-up), not measured here
 - 16 GB RAM, a pagefile of 32 GB or more
 - Your own copy of the game (version 1.0.2.1)
 

@@ -57,3 +57,5 @@ VIrage (VIrage Team, https://github.com/VIrage-bench/VIrage, GPL-3.0-or-later)
     no pacote: fica em virage\ (codigo dele, 0e6442a).
 
 egui / eframe (Emil Ernerfeldt e contribuidores, MIT ou Apache-2.0): a interface do Lokes.exe.
+rfd (PolyMeilex e contribuidores, MIT): a janela de escolher a pasta do jogo no Lokes.exe.
+winresource (MIT): o icone do Lokes.exe.
