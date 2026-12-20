@@ -34,6 +34,9 @@ DE ONDE VEIO O RESTO (com nossos agradecimentos)
   carregamento, sem travada na primeira pipeline nova no mundo (LARP_DRIVER_CACHE_WARM, so NVIDIA),
   render targets numa heap propria nas RTX 50, que perdiam o dispositivo nos primeiros minutos
   (LARP_PLACED_RT), e o DLSS frame generation avisado de imagens HDR10 de 10 bits.
+  Do lote de shaders AMD do Clancy 1.10: loops que acabam por mascara de lanes contados sem o
+  limite de iteracoes (7273fd8, 40 shaders de compute) e o loop do site 7 do 3592426e3e9142d8
+  parando em 4096 candidatos, onde paravam 20 de 42 travamentos de dispositivo em AMD (8dbcd46).
 - clancy-larp (ka1qux): texturas dos mip handles criadas antes, numa thread propria (bd8ee22).
 - VODKA: texturas separadas por tamanho e liberacao da reserva ociosa (via Clancy).
 - port-gellhorn, de luannzin: decodificacao de audio em threads proprias (via Clancy).
