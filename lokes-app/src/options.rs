@@ -43,7 +43,8 @@ pub const GROUPS: &[Group] = &[
         title: "Imagem",
         specs: &[
             Spec { key: "upscaler_mode", label: "Modo do upscaler", help: "'menu' deixa o F10 do jogo decidir.", kind: Kind::Choice(&["auto", "menu", "native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"]), default: "auto" },
-            Spec { key: "frame_generation", label: "Geração de quadros", help: "'off' mede só quadros reais; '2x' liga o FSR FG.", kind: Kind::Choice(&["auto", "menu", "off", "2x"]), default: "auto" },
+            Spec { key: "frame_generation", label: "Geração de quadros", help: "'off' mede só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
+            Spec { key: "frame_generator", label: "Gerador de quadros", help: "fsr: o da AMD, só 2x. mvfg: o do larp, até 6x em qualquer placa. auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
             Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "'leve' é o recomendado abaixo de 10 GB de VRAM.", kind: Kind::Choice(&["auto", "leve", "menu"]), default: "auto" },
             Spec { key: "texture_detail", label: "Detalhe de textura", help: "'1' e '2' descem níveis de textura para caber na VRAM.", kind: Kind::Choice(&["auto", "menu", "full", "1", "2"]), default: "auto" },
@@ -207,7 +208,7 @@ mod tests {
     #[test]
     fn every_key_is_one_launch_ps1_knows() {
         let known = "frame_rate stream_budget wave_lanes kept_mips_mb resolution antilag2 fsr_fg_version audio_gain \
-                     audio_convolve upscaler_mode frame_generation texture_detail coherent_views alias_reuse stream_loan \
+                     audio_convolve upscaler_mode frame_generation frame_generator texture_detail coherent_views alias_reuse stream_loan \
                      audio_thread nitidez nitidez_vetores vrs resolucao_dinamica raio_x chuva frame_generation_min \
                      perfil_grafico trainer gpu_debug dstorage_workers dstorage_staging_mb pipeline_workers async_compute \
                      diagnostico log_memoria";
