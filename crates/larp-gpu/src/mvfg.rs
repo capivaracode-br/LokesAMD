@@ -678,6 +678,35 @@ pub(crate) fn interface(
 /// Nitidez (Lokes): the strength of the anti-ghosting pass over FSR's generated frames, 0 (off) to 1, from
 /// `LARP_NITIDEZ` (`off`, `on` = 0.7, or a number); and whether it tints what it corrected (`LARP_NITIDEZ_DEBUG=1`).
 pub(crate) fn nitidez_strength() -> f32 {
+    let asked = NITIDEZ_LIVE.load(std::sync::atomic::Ordering::Relaxed);
+    if asked != u32::MAX {
+        return f32::from_bits(asked);
+    }
+    nitidez_started()
+}
+
+/// The F10 menu's strength for Nitidez, as f32 bits; `u32::MAX` before it chose one.
+static NITIDEZ_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// The F10 menu (`larp_hle` settings, Nitidez): its strength, 0 (off) to 1, from the next generated frame;
+/// `None` gives the launch's (`LARP_NITIDEZ`) back.
+pub fn ask_nitidez(strength: Option<f32>) {
+    let bits = strength.map_or(u32::MAX, |s| s.clamp(0.0, 1.0).to_bits());
+    if NITIDEZ_LIVE.swap(bits, std::sync::atomic::Ordering::Relaxed) != bits {
+        tracing::info!(strength = nitidez_strength(), "Nitidez: set by the F10 menu");
+    }
+}
+
+/// The menu's line for Nitidez: its strength, and that it acts only on FSR's generated frames.
+pub fn nitidez_status() -> String {
+    match nitidez_strength() {
+        s if s <= 0.0 => "off".to_owned(),
+        s => format!("strength {s:.1}: on FSR frame generation's pictures"),
+    }
+}
+
+/// `LARP_NITIDEZ` as the launch set it.
+fn nitidez_started() -> f32 {
     static STRENGTH: OnceLock<f32> = OnceLock::new();
     *STRENGTH.get_or_init(|| {
         let asked = std::env::var("LARP_NITIDEZ").ok();

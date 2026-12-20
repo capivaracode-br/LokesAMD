@@ -17,25 +17,36 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// The panel's size: off, small or medium.
+/// The panel's size: off, small, medium (compact) or full (Lokes: with the card's memory by pool and the
+/// Lokes section).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     Off = 0,
     Small = 1,
     Medium = 2,
+    Full = 3,
 }
+
+/// The sizes F9 goes through.
+const SIZES: u32 = 4;
 
 impl Size {
     pub fn of(n: u32) -> Size {
-        match n % 3 {
+        match n % SIZES {
             1 => Size::Small,
             2 => Size::Medium,
+            3 => Size::Full,
             _ => Size::Off,
         }
     }
+
+    /// The text panel's sizes.
+    fn text(self) -> bool {
+        matches!(self, Size::Medium | Size::Full)
+    }
 }
 
-/// Presses of F9 so far (the size is this modulo 3, [`Size::of`]), with the environment's start
+/// Presses of F9 so far (the size is this modulo [`SIZES`], [`Size::of`]), with the environment's start
 /// size; [`UNREAD`] until the environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
@@ -49,6 +60,7 @@ fn toggles() -> u32 {
     let start = match std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "" | "0" | "off" => Size::Off,
         "mini" | "small" => Size::Small,
+        "full" | "completo" | "2" => Size::Full,
         _ => Size::Medium,
     };
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
@@ -99,7 +111,7 @@ fn poll_key() {
 /// The time between two readings of F9 by [`poll_key`].
 const POLL_EVERY_MS: u64 = 50;
 
-/// The next size: small, medium, off, and small again.
+/// The next size: small, medium, full, off, and small again.
 pub fn toggle() {
     toggles();
     // Under the sampler's lock, so that a panel being made as it is hidden
@@ -116,7 +128,7 @@ pub fn toggle() {
 pub fn set_size(size: Size) {
     let t = toggles();
     let _sampler = sampler::lock();
-    let ahead = (size as u32 + 3 - t % 3) % 3;
+    let ahead = (size as u32 + SIZES - t % SIZES) % SIZES;
     if ahead == 0 {
         return;
     }
@@ -130,8 +142,8 @@ pub fn set_size(size: Size) {
 /// Sessions of the panel so far: one more each time it shows after being off, so that its history
 /// starts anew then but not from size to size.
 fn session(t: u32) -> u32 {
-    // Each round of three presses is one session; the start size counts as the first round's.
-    t / 3
+    // Each round of presses is one session; the start size counts as the first round's.
+    t / SIZES
 }
 
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
@@ -276,6 +288,7 @@ mod sampler {
     /// path).
     pub(crate) fn frame() {
         super::poll_key();
+        crate::lokes::frame();
         let size = Size::of(toggles());
         if size == Size::Off {
             return;
@@ -287,7 +300,7 @@ mod sampler {
         }
         let mut held = lock();
         let t = TOGGLES.load(Ordering::Acquire);
-        if Size::of(t) != Size::Medium {
+        if !Size::of(t).text() {
             return;
         }
         let now = Instant::now();
@@ -325,7 +338,7 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
-        let panel = s.panel().fit(s.columns);
+        let panel = s.panel(Size::of(t) == Size::Full).fit(s.columns);
         s.columns = panel.columns;
         super::super::show_in_corner(panel);
     }
@@ -448,7 +461,7 @@ mod sampler {
     }
 
     impl Sampler {
-        fn panel(&self) -> Panel {
+        fn panel(&self, full: bool) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
@@ -536,6 +549,12 @@ mod sampler {
                     Tone::Value,
                 ));
             }
+            // Lokes: what holds the frame back, and the processor's use over the last refresh.
+            let (limit, limit_tone) = crate::lokes::limit(busy);
+            rows.push(line(larp_core::i18n::text("perf.limit"), limit, limit_tone));
+            if let Some(cpu) = crate::lokes::cpu_percent() {
+                rows.push(line("CPU", format!("{cpu:.0}%"), Tone::Value));
+            }
             // Memory: the process's committed private memory, labelled
             // Commit, not RAM: it counts pages committed whether in the PC's
             // physical memory or not, so it reads above the resident figure
@@ -550,7 +569,9 @@ mod sampler {
                 let over = |group: [u64; 4]| if group[1] > group[0] { Tone::Fixed } else { Tone::Value };
                 let target = crate::cardmem::figures().map_or(g[0][0], |f| f.target());
                 rows.push(line("VRAM", format!("{:.1} / {:.1} / {:.1} GB", gb(g[0][1]), gb(target), gb(g[0][0])), over(g[0])));
-                memory(&mut rows, g[0][0], g[0][1]);
+                if full {
+                    memory(&mut rows, g[0][0], g[0][1]);
+                }
                 if g[1][1] >= 1 << 29 {
                     rows.push(line(
                         larp_core::i18n::text("perf.shared"),
@@ -572,6 +593,17 @@ mod sampler {
                     Tone::Fixed,
                 ));
             }
+            // Lokes: what of it runs, in the full size; the version at the foot.
+            if full {
+                rows.push(Row { band: Band::Rule, spans: Vec::new() });
+                for (name, value, on) in crate::lokes::features() {
+                    rows.push(line(name, value, if on { Tone::Now } else { Tone::Dim }));
+                }
+            }
+            if let Some(rec) = crate::lokes::recording_line() {
+                rows.push(line(larp_core::i18n::text("perf.recording"), rec, Tone::Fixed));
+            }
+            rows.push(Row { band: Band::Plain, spans: vec![span(0, crate::lokes::version_line(), Tone::Rgb(crate::lokes::PINK))] });
             Panel { columns: COLUMNS, rows }
         }
     }

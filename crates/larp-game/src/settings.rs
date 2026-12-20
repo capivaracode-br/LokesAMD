@@ -35,6 +35,12 @@ pub enum Target {
     Reflex,
     /// AMD Radeon Anti-Lag 2 (`larp_gpu::antilag`): 0 off, 1 on.
     AntiLag2,
+    /// Lokes VRS (`larp_gpu::lokes` ask_vrs): 0 off, 1 on, 2 forte.
+    LokesVrs,
+    /// Lokes' Nitidez over FSR's generated frames (`larp_gpu::lokes` ask_nitidez): 0 off to 1.
+    LokesNitidez,
+    /// Lokes' frame recorder (`larp_gpu::lokes` record): 1 records the next 60 s.
+    LokesRecord,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -83,6 +89,8 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("off"),
+            Target::LokesVrs | Target::LokesNitidez => Some("as options.ini"),
+            Target::LokesRecord => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
@@ -100,6 +108,9 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag2
+            | Target::LokesVrs
+            | Target::LokesNitidez
+            | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -443,6 +454,36 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: Some("LARP_ANTILAG2"),
+    },
+    Setting {
+        key: "lokes_vrs",
+        page: Page::Picture,
+        label: "Lokes VRS",
+        about: "Lokes: shades 2x2 pixels at once where the picture is even or moves fast. 'forte' gains more and loses a little sharpness. Changes at once; the default is options.ini's vrs.",
+        target: Target::LokesVrs,
+        choices: &[c("off", 0.0), c("on", 1.0), c("forte", 2.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lokes_nitidez",
+        page: Page::Picture,
+        label: "Nitidez (Lokes)",
+        about: "Lokes' anti-ghosting over FSR frame generation's pictures: how strongly what moved is corrected. Changes at once; the default is options.ini's nitidez.",
+        target: Target::LokesNitidez,
+        choices: &[c("off", 0.0), c("low", 0.4), c("on", 0.7), c("high", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lokes_record",
+        page: Page::Picture,
+        label: "Record 60 s of fps (Lokes)",
+        about: "Lokes: records the next 60 seconds of frames to logs\\lokes-fps-<date>.csv and says the average, the 1% and 0.1% lows in the log and on the panel (F9). Set to off and back to record again.",
+        target: Target::LokesRecord,
+        choices: &[c("off", 0.0), c("record", 1.0)],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "texture_detail",

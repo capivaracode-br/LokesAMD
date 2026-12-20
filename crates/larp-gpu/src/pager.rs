@@ -1239,6 +1239,11 @@ unsafe fn map_total(map: *mut u8) -> (u32, u64) {
 /// Portão de recusas (Lokes): hand-outs refused without the title's lock, since the start.
 static GATED: AtomicU64 = AtomicU64::new(0);
 
+/// The refusals the gate made since the start (`crate::lokes`, the full panel).
+pub(crate) fn gated_total() -> u64 {
+    GATED.load(Relaxed)
+}
+
 /// `LARP_REFUSAL_GATE` (on unless an off word), read once and said.
 fn refusal_gate_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

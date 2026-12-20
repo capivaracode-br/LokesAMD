@@ -331,6 +331,11 @@ struct Reservation {
 
 static RESERVATION: Mutex<Reservation> = Mutex::new(Reservation { at: None, set: None, refused: 0 });
 
+/// What the reservation holds now, as last set; `None` while none is (`crate::lokes`, the full panel).
+pub(crate) fn reserved_bytes() -> Option<u64> {
+    RESERVATION.try_lock().ok().and_then(|r| r.set)
+}
+
 /// The reservation's look, after the look with its `figures`, outside its lock; a caller that
 /// finds another in it goes on.
 fn reserve_look(host: &crate::host::Host, figures: Option<Figures>) {

@@ -8,32 +8,65 @@
 //! coverage and every other pass (shadows, cube maps, the interface at the output size) are as they were.
 //!
 //! RDNA 2 and later and Turing and later have the shading rate image (tier 2). Off unless `LARP_VRS` asks
-//! (`on`, `forte`: thresholds twice as wide).
+//! (`on`, `forte`: thresholds twice as wide), or the F10 menu turns it on while playing ([`ask`]).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
-/// The thresholds' scale (1 on, 2 forte), 0 off.
+/// The thresholds' scale (1 on, 2 forte), 0 off: the F10 menu's choice ([`ask`]) once it made one, else
+/// `LARP_VRS` as the launch set it.
 fn strength() -> f32 {
+    let asked = LIVE.load(Relaxed);
+    if asked != NONE {
+        return f32::from_bits(asked);
+    }
     static STRENGTH: OnceLock<f32> = OnceLock::new();
-    *STRENGTH.get_or_init(|| match std::env::var("LARP_VRS").ok().as_deref().map(str::trim) {
+    *STRENGTH.get_or_init(|| started(std::env::var("LARP_VRS").ok().as_deref()))
+}
+
+/// `LARP_VRS`'s value as a strength.
+fn started(asked: Option<&str>) -> f32 {
+    match asked.map(str::trim) {
         Some("on") | Some("1") => 1.0,
         Some("forte") | Some("2") => 2.0,
         _ => 0.0,
-    })
+    }
+}
+
+/// The F10 menu's choice, as f32 bits; [`NONE`] before it made one.
+static LIVE: AtomicU32 = AtomicU32::new(NONE);
+const NONE: u32 = u32::MAX;
+
+/// The F10 menu (`larp_hle` settings, Lokes VRS): 0 off, 1 on, 2 forte, from the next frame; `None` gives the
+/// launch's back. Turned off, the map is no longer made and the draws go back to full rate at their next change
+/// of targets.
+pub fn ask(strength: Option<f32>) {
+    let bits = strength.map_or(NONE, |s| s.clamp(0.0, 2.0).to_bits());
+    if LIVE.swap(bits, Relaxed) != bits {
+        tracing::info!(strength = strength(), "Lokes VRS: set by the F10 menu");
+    }
+    if strength() <= 0.0 {
+        READY.store(false, Relaxed);
+    }
+}
+
+/// The menu's line for Lokes VRS.
+pub fn status() -> String {
+    match (strength(), tile()) {
+        (s, _) if s <= 0.0 => "off".to_owned(),
+        (_, None) => "the card has no tier 2 variable rate shading".to_owned(),
+        (s, Some(t)) => format!("{} (tiles of {t} pixels){}", if s >= 2.0 { "forte" } else { "on" }, if READY.load(Relaxed) { "" } else { ", waiting for the upscaler" }),
+    }
 }
 
 /// The card's tile size when it has tier 2 shading rate images, else `None`.
 fn tile() -> Option<u32> {
     static TILE: OnceLock<Option<u32>> = OnceLock::new();
     *TILE.get_or_init(|| {
-        if strength() <= 0.0 {
-            return None;
-        }
         let host = crate::host::host()?;
         let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
         // SAFETY: the structure of that feature, of its size.
@@ -78,6 +111,11 @@ pub(crate) fn dispatched(
     vectors_at_output: bool,
     upscale: [u32; 2],
 ) {
+    // Off (the launch's, or the menu's since): no map, the draws at full rate.
+    if strength() <= 0.0 {
+        READY.store(false, Relaxed);
+        return;
+    }
     let Some(tile) = tile() else { return };
     if render[0] == 0 || render[1] == 0 {
         return;

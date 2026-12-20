@@ -269,7 +269,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::HudPlacement
+        | Target::HudScale
+        | Target::Reflex
+        | Target::LokesVrs
+        | Target::LokesNitidez
+        | Target::LokesRecord => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
         // takes: 0 off, 1 on.
         Target::AntiLag2 => match text.trim() {
@@ -337,6 +342,14 @@ fn ours(target: Target, value: Option<f64>) {
             _ => Mode::On,
         }),
         Target::AntiLag2 => larp_gpu::antilag::set(value == Some(1.0)),
+        Target::LokesVrs => larp_gpu::lokes::ask_vrs(value.map(|v| v as f32)),
+        Target::LokesNitidez => larp_gpu::lokes::ask_nitidez(value.map(|v| v as f32)),
+        // Recorded when chosen in the open menu, not when the file's value is given at the start.
+        Target::LokesRecord => {
+            if value == Some(1.0) && menu_open() {
+                larp_gpu::lokes::record();
+            }
+        }
         Target::FrameGeneration => {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
@@ -398,6 +411,9 @@ fn ours_status(target: Target) -> String {
     match target {
         Target::Reflex => larp_gpu::reflex::status(),
         Target::AntiLag2 => larp_gpu::antilag::status(),
+        Target::LokesVrs => larp_gpu::lokes::vrs_status(),
+        Target::LokesNitidez => larp_gpu::lokes::nitidez_status(),
+        Target::LokesRecord => larp_gpu::lokes::record_status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
@@ -891,6 +907,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag2
+            | Target::LokesVrs
+            | Target::LokesNitidez
+            | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -938,6 +957,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag2
+            | Target::LokesVrs
+            | Target::LokesNitidez
+            | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement

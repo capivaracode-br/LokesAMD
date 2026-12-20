@@ -290,22 +290,23 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
+const BACKGROUND: [u8; 3] = [13, 7, 24];
+const BORDER: [u8; 3] = [92, 44, 120];
+const TITLE_BAND: [u8; 3] = [34, 18, 58];
+const SELECTED_BAND: [u8; 3] = [78, 24, 80];
+const RULE: [u8; 3] = [52, 34, 88];
 const MARK: [u8; 3] = [238, 241, 246];
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
-        Tone::Now => [132, 204, 148],
-        Tone::Later => [212, 170, 112],
+        // Lokes: the launcher's Vice City night (purple ground, pink, cyan, orange).
+        Tone::Heading => [255, 255, 255],
+        Tone::Text => [232, 222, 250],
+        Tone::Dim => [157, 140, 191],
+        Tone::Value => [46, 230, 255],
+        Tone::Fixed => [255, 138, 61],
+        Tone::Now => [77, 240, 156],
+        Tone::Later => [255, 170, 90],
         Tone::Rgb(colour) => colour,
     }
 }
