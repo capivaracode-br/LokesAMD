@@ -220,7 +220,9 @@ impl App {
         self.message = Some((format!("Recomendado aplicado: {} no {}. Salve nas Opções ou é salvo ao jogar.", r.preset, if r.series_s { "Series S" } else { "Series X" }), false));
     }
 
-    /// configure.cmd in a console of its own, to choose the game's folder.
+    /// configure.cmd in a console of its own, to choose the game's folder: where there is no folder
+    /// dialog ([`Self::pick_folder`]; on Windows the dialog is used).
+    #[cfg_attr(windows, allow(dead_code))]
     fn configure(&mut self) {
         let mut cmd = Command::new("cmd");
         cmd.args(["/c", "configure.cmd"]).current_dir(&self.root);
