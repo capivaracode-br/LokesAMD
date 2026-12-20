@@ -1365,6 +1365,12 @@ struct Presenting {
     refused: Option<Made>,
     /// Things lists of ours name, each until our fence passes its value.
     retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
+    /// Lokes: the lists that show pictures on the present queue (`crate::presentq`), with a fence and
+    /// things held of their own; unused while the swap chain is on the graphics queue.
+    shown_fence: ID3D12Fence,
+    shown_sent: u64,
+    shown_lists: Vec<OwnList>,
+    shown_retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
     /// The pictures still to show of the title's last frame, with their times.
     waiting: VecDeque<(Instant, Shown)>,
     /// The title's last present, and the time between its presents.
@@ -1408,6 +1414,8 @@ impl Presenting {
     fn new(host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
         // SAFETY: plain object creation.
         let fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
+        // SAFETY: plain object creation.
+        let shown_fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
         Some(Presenting {
             swap_chain: swap_chain.clone(),
             window,
@@ -1418,6 +1426,10 @@ impl Presenting {
             feature: None,
             refused: None,
             retiring: Vec::new(),
+            shown_fence,
+            shown_sent: 0,
+            shown_lists: Vec::new(),
+            shown_retiring: Vec::new(),
             waiting: VecDeque::new(),
             last: None,
             interval: Duration::from_micros(33_333),
@@ -1523,6 +1535,69 @@ impl Presenting {
         self.retiring.push((self.sent, thing));
     }
 
+    /// Lokes: records with `record` a list that shows a picture and runs it on the present queue
+    /// (`crate::presentq::run`), once our lists sent to the graphics queue so far (the generation, the
+    /// copies of the title's picture and planes) have run, not behind the title's work sent since.
+    /// Its own lists and fence; no card times (they are summed by the graphics queue's clock).
+    fn run_shown(
+        &mut self,
+        host: &Host,
+        record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
+    ) -> bool {
+        // SAFETY: our fence.
+        let finished = unsafe { self.shown_fence.GetCompletedValue() };
+        self.shown_retiring.retain(|(value, _)| *value > finished);
+        let index = match self.shown_lists.iter().position(|l| l.sent <= finished) {
+            Some(i) => i,
+            None => {
+                // SAFETY: plain object creation.
+                let made = unsafe {
+                    (|| -> windows::core::Result<OwnList> {
+                        let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                        let list: ID3D12GraphicsCommandList =
+                            host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                        list.Close()?;
+                        Ok(OwnList { allocator, list, sent: 0, zones: Default::default() })
+                    })()
+                };
+                match made {
+                    Ok(list) => {
+                        self.shown_lists.push(list);
+                        self.shown_lists.len() - 1
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "frame generation: no host list for the present queue");
+                        return false;
+                    }
+                }
+            }
+        };
+        let (made_by, made) = (&self.fence, self.sent);
+        let own = &mut self.shown_lists[index];
+        // SAFETY: the list's last run has finished; `record` records into an open list; it is closed before
+        // it runs.
+        let ran = unsafe {
+            (|| -> windows::core::Result<()> {
+                own.allocator.Reset()?;
+                own.list.Reset(&own.allocator, None)?;
+                record(&own.list, &own.zones);
+                own.list.Close()?;
+                crate::presentq::run(&own.list, made_by, made, &self.shown_fence, self.shown_sent + 1)
+            })()
+        };
+        match ran {
+            Ok(()) => {
+                self.shown_sent += 1;
+                own.sent = self.shown_sent;
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "frame generation: a list of ours did not run on the present queue");
+                false
+            }
+        }
+    }
+
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
     fn show(&mut self, host: &Host, shown: Shown) {
@@ -1544,7 +1619,10 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        let ran = self.run(host, CARD_SHOWN, |list, _| {
+        // Lokes: on the present queue, after what the picture's lists of ours made on the graphics queue
+        // (`crate::presentq`); else on the graphics queue, behind everything sent to it.
+        let on_present = crate::presentq::on();
+        let record = |list: &ID3D12GraphicsCommandList, _: &crate::cardzones::OwnerLanded| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1576,10 +1654,15 @@ impl Presenting {
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
-        });
+        };
+        let ran = if on_present { self.run_shown(host, record) } else { self.run(host, CARD_SHOWN, record) };
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
-            self.retire(Box::new(panel));
+            if on_present {
+                self.shown_retiring.push((self.shown_sent, Box::new(panel)));
+            } else {
+                self.retire(Box::new(panel));
+            }
         }
         if ran {
             self.present();
@@ -1623,6 +1706,10 @@ impl Presenting {
         let until = Instant::now() + Duration::from_secs(2);
         // SAFETY: our fence.
         while unsafe { self.fence.GetCompletedValue() } < self.sent && Instant::now() < until {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        // SAFETY: our fence.
+        while unsafe { self.shown_fence.GetCompletedValue() } < self.shown_sent && Instant::now() < until {
             std::thread::sleep(Duration::from_micros(200));
         }
     }
