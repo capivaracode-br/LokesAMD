@@ -48,6 +48,8 @@ pub struct Found {
     pub pc: Option<Pc>,
     /// The newest release's tag, when it is newer than this app.
     pub update: Option<String>,
+    /// That release's zip, for the update in one click.
+    pub update_zip: Option<String>,
 }
 
 pub type Shared = Arc<Mutex<Found>>;
@@ -125,10 +127,20 @@ pub fn start(wake: impl Fn() + Send + Clone + 'static) -> Shared {
     {
         let shared = shared.clone();
         std::thread::spawn(move || {
-            let script = format!("$ProgressPreference='SilentlyContinue'; (Invoke-RestMethod -TimeoutSec 8 '{LATEST}').tag_name");
-            if let Some(tag) = powershell(&script).map(|t| t.trim().to_owned()) {
+            // Two lines: the tag, and the first .zip among the release's files.
+            let script = format!(
+                "$ProgressPreference='SilentlyContinue'; $r = Invoke-RestMethod -TimeoutSec 8 '{LATEST}'; $r.tag_name; \
+                 ($r.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1).browser_download_url"
+            );
+            if let Some(out) = powershell(&script) {
+                let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+                let tag = lines.next().unwrap_or_default().to_owned();
+                let zip = lines.next().filter(|u| u.starts_with("https://github.com/")).map(str::to_owned);
                 if newer(&tag, env!("CARGO_PKG_VERSION")) {
-                    shared.lock().unwrap().update = Some(tag);
+                    let mut found = shared.lock().unwrap();
+                    found.update = Some(tag);
+                    found.update_zip = zip;
+                    drop(found);
                     wake();
                 }
             }

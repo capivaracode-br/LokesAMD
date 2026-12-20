@@ -9,6 +9,7 @@
 
 mod bench;
 mod logs;
+mod manage;
 mod options;
 mod system;
 mod ui;
@@ -25,6 +26,7 @@ enum Page {
     Opcoes,
     Benchmark,
     Logs,
+    Saves,
 }
 
 /// A program the app started: the game or the benchmark, in its own console.
@@ -62,6 +64,16 @@ struct App {
     /// The folder the picker returned (Some(None): cancelled), while it is open.
     picked: std::sync::Arc<std::sync::Mutex<Option<Option<PathBuf>>>>,
     picking: bool,
+    // Saves and profiles (manage.rs)
+    backups: Vec<manage::Entry>,
+    profiles: Vec<manage::Entry>,
+    profile_name: String,
+    /// A restore asked for, waiting for its confirmation.
+    confirm_restore: Option<PathBuf>,
+    /// The update asked for once: the next click installs it.
+    confirm_update: bool,
+    /// The app closes (the update runs).
+    closing: bool,
 }
 
 /// The package's folder: the app's own when it has bin\launch.ps1, its parent when the app is in bin\,
@@ -107,16 +119,23 @@ impl App {
             }),
             picked: Default::default(),
             picking: false,
+            backups: Vec::new(),
+            profiles: Vec::new(),
+            profile_name: String::new(),
+            confirm_restore: None,
+            confirm_update: false,
+            closing: false,
             logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
                 let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
                 cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
             }),
         };
-        // LOKES_PAGE=opcoes|benchmark|logs: open on that page (for a shortcut of its own).
+        // LOKES_PAGE=opcoes|benchmark|logs|saves: open on that page (for a shortcut of its own).
         app.page = match std::env::var("LOKES_PAGE").unwrap_or_default().as_str() {
             "opcoes" => Page::Opcoes,
             "benchmark" => Page::Benchmark,
             "logs" => Page::Logs,
+            "saves" => Page::Saves,
             _ => Page::Jogar,
         };
         app.reload_options();
@@ -154,6 +173,8 @@ impl App {
             .map(|s| s.trim().trim_start_matches('\u{feff}').to_owned())
             .filter(|s| !s.is_empty());
         self.cache_bytes = dir_size(&self.root.join("cache"), 3);
+        self.backups = manage::backups(&self.root);
+        self.profiles = manage::profiles(&self.root);
     }
 
     /// The game's folder from Windows' own folder dialog, on a thread so the app keeps drawing; where it has
@@ -218,6 +239,28 @@ impl App {
         }
         self.series_s = r.series_s;
         self.message = Some((format!("Recomendado aplicado: {} no {}. Salve nas Opções ou é salvo ao jogar.", r.preset, if r.series_s { "Series S" } else { "Series X" }), false));
+    }
+
+    /// The update in one click: the script next to the app, run in a console of its own; the app closes so
+    /// that its files can be replaced.
+    fn update_now(&mut self, tag: &str, zip: &str) {
+        let script = manage::update_script(&self.root, zip, tag, std::process::id());
+        let path = self.root.join("lokes-update.ps1");
+        if let Err(e) = std::fs::write(&path, script) {
+            self.message = Some((format!("Não consegui escrever o script de atualização: {e}"), true));
+            return;
+        }
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&path).current_dir(&self.root);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0000_0010);
+        }
+        match cmd.spawn() {
+            Ok(_) => self.closing = true,
+            Err(e) => self.message = Some((format!("Não consegui abrir a atualização: {e}"), true)),
+        }
     }
 
     /// configure.cmd in a console of its own, to choose the game's folder: where there is no folder
@@ -356,7 +399,7 @@ impl App {
         for (page, icon, name) in [
             (Some(Page::Jogar), "▶", "Jogar"),
             (Some(Page::Opcoes), "⚙", "Opções"),
-            (None, "💾", "Saves"),
+            (Some(Page::Saves), "💾", "Saves"),
             (Some(Page::Benchmark), "⏱", "Benchmark"),
             (Some(Page::Logs), "☰", "Logs"),
         ] {
@@ -400,12 +443,16 @@ impl App {
                     })
                     .response
             };
-            let update = self.found.lock().unwrap().update.clone();
+            let (update, zip) = {
+                let found = self.found.lock().unwrap();
+                (found.update.clone(), found.update_zip.clone())
+            };
+            let confirm = self.confirm_update;
             let resp = small(ui, &mut |ui| match &update {
                 Some(tag) => {
-                    ui.label(strong(format!("{tag} disponível"), 13.5, PINK));
+                    ui.label(strong(if confirm { "Clique de novo".to_owned() } else { format!("{tag} disponível") }, 13.5, PINK));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(text("Baixar", 12.5, PINK));
+                        ui.label(text(if zip.is_some() { "Atualizar" } else { "Baixar" }, 12.5, PINK));
                     });
                 }
                 None => {
@@ -416,7 +463,17 @@ impl App {
                 }
             });
             if resp.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                if update.is_some() {
+                if let (Some(tag), Some(zip)) = (&update, &zip) {
+                    if self.confirm_update {
+                        self.update_now(tag, zip);
+                    } else {
+                        self.confirm_update = true;
+                        self.message = Some((
+                            format!("Atualizar para {tag}: o Lokes fecha, baixa e instala sozinho, e abre de novo. Saves, cache, logs e options.ini ficam. Clique de novo no cartão para confirmar."),
+                            false,
+                        ));
+                    }
+                } else if update.is_some() {
                     open(Path::new(system::RELEASES));
                 } else {
                     open(&self.root.join("CREDITOS.txt"));
@@ -772,6 +829,164 @@ impl App {
             ui.add_space(4.0);
             ui.label(text("Ao jogar, as mudanças são salvas sozinhas. O anterior fica como options.ini.antes-app.", 12.5, DIM));
             ui.add_space(10.0);
+            self.profiles_card(ui);
+            ui.add_space(10.0);
+        });
+    }
+
+    /// Profiles: the options saved under a name ("Benchmark", "Bonito", "Leve") and put back in a click.
+    fn profiles_card(&mut self, ui: &mut egui::Ui) {
+        section(ui, "Perfis");
+        card(ui, |ui| {
+            card_title(ui, "Perfis de configuração", "Salve as opções de agora com um nome e troque entre elas num clique.");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.profile_name)
+                        .hint_text("Nome do perfil (ex.: Benchmark)")
+                        .desired_width(260.0)
+                        .min_size(Vec2::new(0.0, 32.0)),
+                );
+                if outline_button(ui, "Salvar perfil") {
+                    // What the page shows is what goes in: save first, then copy.
+                    self.save_options();
+                    match manage::save_profile(&self.root, &self.profile_name) {
+                        Ok(path) => {
+                            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                            self.message = Some((format!("Perfil \"{name}\" salvo."), false));
+                            self.profile_name.clear();
+                        }
+                        Err(e) => self.message = Some((format!("Não salvei o perfil: {e}"), true)),
+                    }
+                    self.profiles = manage::profiles(&self.root);
+                }
+            });
+            ui.add_space(8.0);
+            if self.profiles.is_empty() {
+                ui.label(text("Nenhum perfil ainda.", 13.0, DIM));
+            }
+            let mut apply = None;
+            let mut remove = None;
+            for (i, p) in self.profiles.iter().enumerate() {
+                if i > 0 {
+                    divider(ui);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(strong(&p.name, 14.5, TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(text("Apagar", 12.5, DIM)).frame(false)).clicked() {
+                            remove = Some(p.path.clone());
+                        }
+                        if outline_button(ui, "Usar") {
+                            apply = Some((p.name.clone(), p.path.clone()));
+                        }
+                    });
+                });
+            }
+            if let Some((name, path)) = apply {
+                match manage::apply_profile(&self.root, &path) {
+                    Ok(()) => {
+                        self.reload_options();
+                        self.message = Some((format!("Perfil \"{name}\" em uso. O options.ini anterior ficou como options.ini.antes-perfil."), false));
+                    }
+                    Err(e) => self.message = Some((format!("Não apliquei o perfil: {e}"), true)),
+                }
+            }
+            if let Some(path) = remove {
+                // Deleting may be refused (no permission); then it says so.
+                match std::fs::remove_file(&path) {
+                    Ok(()) => self.message = Some(("Perfil apagado.".to_owned(), false)),
+                    Err(e) => self.message = Some((format!("Não apaguei o perfil: {e}"), true)),
+                }
+                self.profiles = manage::profiles(&self.root);
+            }
+        });
+    }
+
+    /// Saves: backups of the title's saves, put back with a backup of the ones there now first.
+    fn page_saves(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_width(ui.available_width().min(820.0));
+            let data = manage::title_data(&self.root);
+            let here = manage::size_of(&data.join("saves"));
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(strong("Saves de agora", 16.0, TEXT));
+                        ui.label(text(
+                            if here > 0 {
+                                format!("{} em data\\7952987A\\saves", human_bytes(here))
+                            } else {
+                                "Nenhum save ainda: jogue e salve uma vez.".to_owned()
+                            },
+                            13.0,
+                            DIM,
+                        ));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if outline_button(ui, "Abrir pasta") {
+                            open(&data.join("saves"));
+                        }
+                        if big_button(ui, "Fazer backup", 170.0, 38.0, here > 0) {
+                            match manage::backup(&self.root, "") {
+                                Ok(to) => {
+                                    let name = to.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                    self.message = Some((format!("Backup feito: backups\\{name}"), false));
+                                }
+                                Err(e) => self.message = Some((format!("Não fiz o backup: {e}"), true)),
+                            }
+                            self.backups = manage::backups(&self.root);
+                        }
+                    });
+                });
+            });
+            ui.add_space(10.0);
+            section(ui, "Backups");
+            if self.backups.is_empty() {
+                card(ui, |ui| {
+                    ui.label(text("Nenhum backup ainda. Faça um antes de testar uma versão nova ou mexer nas opções.", 13.0, DIM));
+                });
+            }
+            let mut restore = None;
+            for b in &self.backups {
+                let asked = self.confirm_restore.as_deref() == Some(b.path.as_path());
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(strong(&b.name, 14.5, TEXT));
+                            ui.label(text(human_bytes(b.bytes), 12.5, DIM));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if outline_button(ui, "Abrir") {
+                                open(&b.path);
+                            }
+                            if outline_button(ui, if asked { "Confirmar" } else { "Restaurar" }) {
+                                restore = Some((b.path.clone(), asked));
+                            }
+                        });
+                    });
+                    if asked {
+                        ui.label(text("Os saves de agora vão antes para um backup próprio (\"antes de restaurar\"). Clique em Confirmar.", 12.5, ORANGE));
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            match restore {
+                Some((path, true)) => {
+                    self.confirm_restore = None;
+                    match manage::restore(&self.root, &path) {
+                        Ok(kept) => {
+                            let name = kept.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                            self.message = Some((format!("Saves restaurados. Os de antes estão em backups\\{name}."), false));
+                        }
+                        Err(e) => self.message = Some((format!("Não restaurei: {e}"), true)),
+                    }
+                    self.backups = manage::backups(&self.root);
+                }
+                Some((path, false)) => self.confirm_restore = Some(path),
+                None => {}
+            }
+            ui.add_space(4.0);
+            ui.label(text("Feche o jogo antes de restaurar. Os backups ficam na pasta backups, ao lado do Lokes.", 12.5, DIM));
         });
     }
 
@@ -1078,6 +1293,18 @@ fn game_folder(dir: &Path) -> Option<PathBuf> {
 }
 
 /// The bytes of the files under `dir`, `depth` folders down.
+/// "1,4 GB", "820 KB": bytes for people.
+fn human_bytes(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} GB", b / (1024.0 * 1024.0 * 1024.0)).replace('.', ",")
+    } else if b >= 1024.0 * 1024.0 {
+        format!("{:.1} MB", b / (1024.0 * 1024.0)).replace('.', ",")
+    } else {
+        format!("{:.0} KB", (b / 1024.0).max(1.0))
+    }
+}
+
 fn dir_size(dir: &Path, depth: u32) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     entries
@@ -1133,6 +1360,10 @@ fn window_buttons(ui: &mut egui::Ui, area: Rect) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.closing {
+            // The update script waits for this process to end before it replaces the files.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.poll();
         self.poll_picked();
         if self.running.is_some() {
@@ -1166,6 +1397,7 @@ impl eframe::App for App {
                     Page::Opcoes => ("Opções", "Tudo do options.ini, sem abrir o arquivo."),
                     Page::Benchmark => ("Benchmark", "A mesma rota do VIrage toda vez: compare duas versões ou configurações."),
                     Page::Logs => ("Logs", "A última sessão: fps, travadas, VRAM e o Raio-X."),
+                    Page::Saves => ("Saves", "Backup dos teus saves antes de testar algo novo, e de volta num clique."),
                 };
                 self.title(ui, title, sub);
                 match self.page {
@@ -1185,6 +1417,7 @@ impl eframe::App for App {
                         });
                     }
                     Page::Logs => self.page_logs(ui),
+                    Page::Saves => self.page_saves(ui),
                 }
             });
         });
