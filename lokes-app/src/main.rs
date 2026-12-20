@@ -10,6 +10,7 @@
 mod bench;
 mod logs;
 mod options;
+mod system;
 mod ui;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -56,6 +57,11 @@ struct App {
     cache_bytes: u64,
     /// The logo, for the sidebar.
     logo: Option<egui::TextureHandle>,
+    /// This PC and the newest release, as the background lookups find them.
+    found: system::Shared,
+    /// The folder the picker returned (Some(None): cancelled), while it is open.
+    picked: std::sync::Arc<std::sync::Mutex<Option<Option<PathBuf>>>>,
+    picking: bool,
 }
 
 /// The package's folder: the app's own when it has bin\launch.ps1, its parent when the app is in bin\,
@@ -95,6 +101,12 @@ impl App {
             log: None,
             game_dir: None,
             cache_bytes: 0,
+            found: system::start({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            }),
+            picked: Default::default(),
+            picking: false,
             logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
                 let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
                 cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
@@ -142,6 +154,70 @@ impl App {
             .map(|s| s.trim().trim_start_matches('\u{feff}').to_owned())
             .filter(|s| !s.is_empty());
         self.cache_bytes = dir_size(&self.root.join("cache"), 3);
+    }
+
+    /// The game's folder from Windows' own folder dialog, on a thread so the app keeps drawing; where it has
+    /// no dialog (the Linux this is tested on), configure.cmd.
+    fn pick_folder(&mut self) {
+        #[cfg(windows)]
+        {
+            if self.picking {
+                return;
+            }
+            self.picking = true;
+            let picked = self.picked.clone();
+            std::thread::spawn(move || {
+                let dir = rfd::FileDialog::new().set_title("Pasta do jogo (a que tem o game_scarlett_master.exe)").pick_folder();
+                *picked.lock().unwrap() = Some(dir);
+            });
+        }
+        #[cfg(not(windows))]
+        self.configure();
+    }
+
+    /// What the folder dialog returned: the game's folder written to game-dir.txt, as configure.cmd does.
+    fn poll_picked(&mut self) {
+        let Some(dir) = self.picked.lock().unwrap().take() else { return };
+        self.picking = false;
+        let Some(dir) = dir else { return };
+        match game_folder(&dir) {
+            Some(game) => match std::fs::write(self.root.join("game-dir.txt"), game.display().to_string()) {
+                Ok(()) => {
+                    self.message = Some((format!("Pasta do jogo: {}", game.display()), false));
+                    self.reload_setup();
+                }
+                Err(e) => self.message = Some((format!("Não consegui gravar o game-dir.txt: {e}"), true)),
+            },
+            None => self.message = Some((format!("Não achei o game_scarlett_master.exe em {} (nem nas pastas logo abaixo).", dir.display()), true)),
+        }
+    }
+
+    /// The recommended settings for this PC, once it is known.
+    fn recommended(&self) -> Option<(system::Pc, system::Recommended)> {
+        let pc = self.found.lock().unwrap().pc.clone()?;
+        let r = system::recommend(&pc);
+        Some((pc, r))
+    }
+
+    /// Whether the options are the recommended ones now.
+    fn is_recommended(&self, r: &system::Recommended) -> bool {
+        let preset = options::PRESETS.iter().find(|p| p.name == r.preset);
+        self.series_s == r.series_s
+            && preset.is_some_and(|p| p.values.iter().all(|(k, v)| self.value(k) == *v))
+            && r.extra.iter().all(|(k, v)| self.value(k) == *v)
+    }
+
+    fn apply_recommended(&mut self, r: &system::Recommended) {
+        if let Some(p) = options::PRESETS.iter().find(|p| p.name == r.preset) {
+            for (k, v) in p.values {
+                self.set(k, (*v).to_owned());
+            }
+        }
+        for (k, v) in &r.extra {
+            self.set(k, (*v).to_owned());
+        }
+        self.series_s = r.series_s;
+        self.message = Some((format!("Recomendado aplicado: {} no {}. Salve nas Opções ou é salvo ao jogar.", r.preset, if r.series_s { "Series S" } else { "Series X" }), false));
     }
 
     /// configure.cmd in a console of its own, to choose the game's folder.
@@ -322,14 +398,27 @@ impl App {
                     })
                     .response
             };
-            let resp = small(ui, &mut |ui| {
-                ui.label(strong("v1.0", 13.5, TEXT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(text("Créditos", 12.5, DIM));
-                });
+            let update = self.found.lock().unwrap().update.clone();
+            let resp = small(ui, &mut |ui| match &update {
+                Some(tag) => {
+                    ui.label(strong(format!("{tag} disponível"), 13.5, PINK));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(text("Baixar", 12.5, PINK));
+                    });
+                }
+                None => {
+                    ui.label(strong(concat!("v", env!("CARGO_PKG_VERSION")), 13.5, TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(text("Créditos", 12.5, DIM));
+                    });
+                }
             });
             if resp.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                open(&self.root.join("CREDITOS.txt"));
+                if update.is_some() {
+                    open(Path::new(system::RELEASES));
+                } else {
+                    open(&self.root.join("CREDITOS.txt"));
+                }
             }
             ui.add_space(6.0);
             let running = self.running.as_ref().map(|r| (r.what, r.since.elapsed().as_secs()));
@@ -355,7 +444,7 @@ impl App {
                 }
             });
             if running.is_none() && resp.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                open(Path::new("https://github.com/luispauloi72d-ai/LokesAMD/releases"));
+                open(Path::new(system::RELEASES));
             }
         });
     }
@@ -449,14 +538,14 @@ impl App {
         if found {
             let dir = self.game_dir.clone().unwrap_or_default();
             App::step(ui, 1, true, false, "Jogo encontrado", &dir, |ui| {
-                if ui.button("Trocar pasta").clicked() {
-                    self.configure();
+                if ui.add_enabled(!self.picking, egui::Button::new("Trocar pasta")).clicked() {
+                    self.pick_folder();
                 }
             });
         } else {
-            App::step(ui, 1, false, true, "Escolha a pasta do jogo", "Abre o configure.cmd e pede a pasta onde o jogo está.", |ui| {
-                if outline_button(ui, "Selecionar pasta") {
-                    self.configure();
+            App::step(ui, 1, false, true, "Escolha a pasta do jogo", "A pasta onde o jogo está, a que tem o game_scarlett_master.exe.", |ui| {
+                if outline_button(ui, if self.picking { "Escolhendo…" } else { "Selecionar pasta" }) {
+                    self.pick_folder();
                 }
             });
         }
@@ -468,14 +557,25 @@ impl App {
                 self.series_s = v == "Series S";
             }
         });
-        // 3: the options
-        let sub = match preset {
-            Some(name) => format!("Predefinição {name}{}", if self.edits.is_empty() { String::new() } else { format!(" · {} mudança(s) a salvar", self.edits.len()) }),
-            None => "Personalizado".to_owned(),
+        // 3: the options, and what Lokes recommends for this PC
+        let rec = self.recommended();
+        let on_rec = rec.as_ref().is_some_and(|(_, r)| self.is_recommended(r));
+        let sub = match (&rec, preset) {
+            (Some(_), _) if on_rec => "Recomendado pro teu PC".to_owned(),
+            (Some((_, r)), Some(name)) => format!("Predefinição {name} · recomendado pro teu PC: {}", r.preset),
+            (Some((_, r)), None) => format!("Personalizado · recomendado pro teu PC: {}", r.preset),
+            (None, Some(name)) => format!("Predefinição {name}"),
+            (None, None) => "Personalizado".to_owned(),
         };
+        let sub = if self.edits.is_empty() { sub } else { format!("{sub} · {} mudança(s) a salvar", self.edits.len()) };
         App::step(ui, 3, found, false, "Suas configurações", &sub, |ui| {
             if ui.button("Revisar").clicked() {
                 self.page = Page::Opcoes;
+            }
+            if let Some((_, r)) = &rec {
+                if !on_rec && outline_button(ui, "Aplicar recomendado") {
+                    self.apply_recommended(r);
+                }
             }
         });
         // 4: the shaders
@@ -563,6 +663,32 @@ impl App {
             ui.set_width(ui.available_width() - 10.0);
             // The presets as three cards; the one the options match now is lit.
             let current = options::PRESETS.iter().position(|p| p.values.iter().all(|(k, v)| self.value(k) == *v));
+            if let Some((pc, r)) = self.recommended() {
+                section(ui, "Recomendado pro teu PC");
+                let on = self.is_recommended(&r);
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(strong(&pc.gpu, 16.0, TEXT));
+                            ui.label(text(
+                                format!("{:.0} GB de VRAM · {} GB de RAM · {} threads", pc.vram_mb as f64 / 1024.0, pc.ram_gb, pc.threads),
+                                13.0,
+                                DIM,
+                            ));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if on {
+                                chip(ui, "EM USO", GOOD);
+                            } else if outline_button(ui, &format!("Aplicar: {} + {}", r.preset, if r.series_s { "Series S" } else { "Series X" })) {
+                                self.apply_recommended(&r);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(text(&r.why, 13.0, DIM)).wrap());
+                });
+                ui.add_space(8.0);
+            }
             section(ui, "Predefinição gráfica");
             let icons = ["⚡", "⚖", "✨"];
             ui.columns(options::PRESETS.len(), |cols| {
@@ -940,6 +1066,15 @@ fn fps_chart(ui: &mut egui::Ui, samples: &[logs::Sample]) {
 /// The logo (assets/lokes-128.png): the window's icon and the sidebar's mark.
 const LOGO_PNG: &[u8] = include_bytes!("../assets/lokes-128.png");
 
+/// `dir` when it holds game_scarlett_master.exe, else the folder right under it that does.
+fn game_folder(dir: &Path) -> Option<PathBuf> {
+    const EXE: &str = "game_scarlett_master.exe";
+    if dir.join(EXE).is_file() {
+        return Some(dir.to_owned());
+    }
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.join(EXE).is_file())
+}
+
 /// The bytes of the files under `dir`, `depth` folders down.
 fn dir_size(dir: &Path, depth: u32) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
@@ -997,6 +1132,7 @@ fn window_buttons(ui: &mut egui::Ui, area: Rect) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
+        self.poll_picked();
         if self.running.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
