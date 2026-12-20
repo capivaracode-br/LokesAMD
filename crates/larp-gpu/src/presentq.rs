@@ -18,9 +18,11 @@
 //! graphics queue, and this queue waits for it ([`after_graphics`]) before the present, which is what
 //! the present on the graphics queue did by its order. Resizes wait for this queue too ([`idle`]).
 //!
-//! On (`auto`, unset) where frame generation is asked for at the start (`LARP_FRAME_GENERATION` 2x to
-//! 6x, or 1 to 5), not with Streamline (its swap chain is its proxy's, on its queue) and not on Wine;
-//! `1` on whatever is asked, `0` off. Off: the swap chain on the graphics queue, as always.
+//! Off unless asked (`1`): on an RX 7600 (24.x driver, hardware scheduling on) the card was removed at the
+//! first present with it (0x887A002B, a resource used without the access it needs), so it waits for a run
+//! with LARP_D3D12_DRED=1 to say what. `auto` is the earlier rule: on where frame generation is asked for at
+//! the start (`LARP_FRAME_GENERATION` 2x to 6x, or 1 to 5), not with Streamline (its swap chain is its
+//! proxy's, on its queue) and not on Wine. Off: the swap chain on the graphics queue, as always.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -50,8 +52,8 @@ static BOUND: AtomicBool = AtomicBool::new(false);
 fn decide(asked: Option<&str>, generation: Option<&str>, streamline: bool, wine: bool) -> bool {
     match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         Some("1" | "on" | "true" | "yes") => true,
-        Some("0" | "off" | "false" | "no") => false,
-        _ => !streamline && !wine && generation.is_some_and(asks_frames),
+        Some("auto") => !streamline && !wine && generation.is_some_and(asks_frames),
+        _ => false,
     }
 }
 
@@ -177,15 +179,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn on_with_frame_generation_at_the_start_unless_asked_otherwise() {
-        assert!(decide(None, Some("4x"), false, false));
-        assert!(decide(None, Some("2x"), false, false));
-        assert!(decide(None, Some("3"), false, false));
-        assert!(!decide(None, Some("off"), false, false));
-        assert!(!decide(None, Some("0"), false, false));
-        assert!(!decide(None, None, false, false));
-        assert!(!decide(None, Some("4x"), true, false));
-        assert!(!decide(None, Some("4x"), false, true));
+    fn off_unless_asked_and_auto_with_frame_generation_at_the_start() {
+        // Off unless asked, since the removal at the first present on an RX 7600.
+        assert!(!decide(None, Some("4x"), false, false));
+        assert!(decide(Some("auto"), Some("4x"), false, false));
+        assert!(decide(Some("auto"), Some("2x"), false, false));
+        assert!(decide(Some("auto"), Some("3"), false, false));
+        assert!(!decide(Some("auto"), Some("off"), false, false));
+        assert!(!decide(Some("auto"), Some("0"), false, false));
+        assert!(!decide(Some("auto"), None, false, false));
+        assert!(!decide(Some("auto"), Some("4x"), true, false));
+        assert!(!decide(Some("auto"), Some("4x"), false, true));
         assert!(decide(Some("1"), None, false, false));
         assert!(!decide(Some("off"), Some("4x"), false, false));
         assert!(!asks_frames("7x"));
