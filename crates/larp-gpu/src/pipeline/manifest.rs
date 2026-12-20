@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 73] = [
+const RUNTIME_ONLY: [&str; 74] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -172,6 +172,8 @@ const RUNTIME_ONLY: [&str; 73] = [
     "LARP_VRAM_RESERVE",
     // NVIDIA: the driver's shader cache mapped at the end of the loading: no pipeline.
     "LARP_DRIVER_CACHE_WARM",
+    // RTX 50: render targets placed in a heap of their own: no pipeline.
+    "LARP_PLACED_RT",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];

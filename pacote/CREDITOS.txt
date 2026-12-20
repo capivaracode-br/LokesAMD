@@ -31,7 +31,9 @@ DE ONDE VEIO O RESTO (com nossos agradecimentos)
 - clancy-larp 1.10.0 (ka1qux; reserva de devGiancarloP, PR #1403): a memoria da placa reservada para o
   processo em placas de ate 10 GB (SetVideoMemoryReservation), para o Windows nao tirar nossa VRAM da
   placa num pico (LARP_VRAM_RESERVE). De 1.9.9: o cache de shaders do driver NVIDIA mapeado no fim do
-  carregamento, sem travada na primeira pipeline nova no mundo (LARP_DRIVER_CACHE_WARM, so NVIDIA).
+  carregamento, sem travada na primeira pipeline nova no mundo (LARP_DRIVER_CACHE_WARM, so NVIDIA),
+  render targets numa heap propria nas RTX 50, que perdiam o dispositivo nos primeiros minutos
+  (LARP_PLACED_RT), e o DLSS frame generation avisado de imagens HDR10 de 10 bits.
 - clancy-larp (ka1qux): texturas dos mip handles criadas antes, numa thread propria (bd8ee22).
 - VODKA: texturas separadas por tamanho e liberacao da reserva ociosa (via Clancy).
 - port-gellhorn, de luannzin: decodificacao de audio em threads proprias (via Clancy).

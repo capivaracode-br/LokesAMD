@@ -34,6 +34,7 @@ mod drivercache;
 mod hostmem;
 mod lowram;
 mod poolheap;
+mod placedrt;
 mod ownedslab;
 mod copyheaps;
 pub mod heapfeed;
