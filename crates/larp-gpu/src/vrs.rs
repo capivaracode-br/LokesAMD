@@ -44,8 +44,8 @@ const NONE: u32 = u32::MAX;
 /// The F10 menu (`larp_hle` settings, Lokes VRS): 0 off, 1 on, 2 forte, from the next frame; `None` gives the
 /// launch's back. Turned off, the map is no longer made and the draws go back to full rate at their next change
 /// of targets.
-pub fn ask(strength: Option<f32>) {
-    let bits = strength.map_or(NONE, |s| s.clamp(0.0, 2.0).to_bits());
+pub fn ask(asked: Option<f32>) {
+    let bits = asked.map_or(NONE, |s| s.clamp(0.0, 2.0).to_bits());
     if LIVE.swap(bits, Relaxed) != bits {
         tracing::info!(strength = strength(), "Lokes VRS: set by the F10 menu");
     }
