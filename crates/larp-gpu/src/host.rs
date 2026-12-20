@@ -15118,9 +15118,13 @@ impl Host {
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
-            let Ok(back) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
+            let Ok(real) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
                 return None;
             };
+            // Lokes: with the swap chain on the present queue the copy goes into a stage of ours, which that
+            // queue puts into the buffer (`crate::presentq`): the buffer is written on its own queue only.
+            let staged = crate::presentq::stage(&self.device, &real);
+            let back = staged.clone().unwrap_or_else(|| real.clone());
             // Sent ahead ([`late`]) unless the frame is to be
             // read back at once (a saved or listed frame): then a list of
             // its own, one whose last flight has finished or a new one.
@@ -15200,6 +15204,10 @@ impl Host {
             list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)]);
             crate::cardzones::layer_close(list);
             copy.close();
+            if staged.is_some() {
+                // Not over the stage before the present queue has copied it out the last time.
+                crate::presentq::before_graphics(&self.queues[crate::queues::GRAPHICS]);
+            }
             let flown = match slot {
                 Some(i) => {
                     let flown = self.execute_own(copy);
@@ -15228,6 +15236,14 @@ impl Host {
                 }
                 // (On the present queue: after the copy above, sent to the graphics queue.)
                 crate::presentq::after_graphics(&self.queues[crate::queues::GRAPHICS]);
+                if let Some(stage) = &staged {
+                    if let Err(e) = crate::presentq::present_stage(&self.device, stage, &real) {
+                        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                        if !SAID.swap(true, Ordering::Relaxed) {
+                            tracing::warn!(error = %e, "present queue: the stage was not put into the swap chain's buffer");
+                        }
+                    }
+                }
                 presented(p.swap_chain.Present(0, present_flags()));
                 if streamline {
                     crate::slfg::after_present();
