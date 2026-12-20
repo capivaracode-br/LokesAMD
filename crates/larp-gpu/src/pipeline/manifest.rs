@@ -127,6 +127,7 @@ const RUNTIME_ONLY: [&str; 75] = [
     "LARP_NITIDEZ_DEBUG",
     "LARP_MVFG_OFF",
     "LARP_VRS",
+    "LARP_LOKES_TURBO",
     "LARP_DRS",
     "LARP_FG_AUTO_MIN",
     "LARP_FRAME_GENERATION",

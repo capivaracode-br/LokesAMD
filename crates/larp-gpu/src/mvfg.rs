@@ -435,6 +435,7 @@ impl Context {
             return Err("no copies of the frame before".to_owned());
         };
         let show_b = !history.valid || f.reset;
+        let nitidez = nitidez_strength();
         let mut flags = switches();
         if f.depth_inverted {
             flags |= F_DEPTH_INVERTED;
@@ -562,6 +563,15 @@ impl Context {
                     c.level = 0;
                 }
                 dispatch(RESOLVE, table, &c, f.size);
+                // Nitidez (Lokes) over our own frame too, at its time: the same table holds what it reads (the
+                // frames before and now, this one's depth and motion) and the frame it corrects.
+                if !show_b && nitidez > 0.0 {
+                    let mut n = c;
+                    n.t = nitidez;
+                    n.level = u32::from(nitidez_debug());
+                    n.pad = c.t.to_bits();
+                    dispatch(NITIDEZ, table, &n, f.size);
+                }
             }
             // This frame becomes the frame before.
             let copy = |from: &ID3D12Resource, to: &ID3D12Resource| {
@@ -716,7 +726,7 @@ fn nitidez_started() -> f32 {
             Some(v) => v.parse::<f32>().ok().filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, 1.0)),
         };
         if strength > 0.0 {
-            tracing::info!(strength, debug = nitidez_debug(), "Nitidez: anti-ghosting over FSR's generated frames (LARP_NITIDEZ)");
+            tracing::info!(strength, debug = nitidez_debug(), "Nitidez: anti-ghosting over FSR's and MVFG's generated frames (LARP_NITIDEZ)");
         }
         strength
     })

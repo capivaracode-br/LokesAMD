@@ -12,8 +12,9 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 
 | Feature | What it does | Option (`options.ini`) |
 |---|---|---|
-| **Nitidez** | Our own anti-ghosting pass over FSR's generated frames: trusts motion where both real frames agree, holds the ground (road, feet, wheels) inside both frames' colours | `nitidez = on` |
+| **Nitidez** | Our own anti-ghosting pass over generated frames (FSR's, and since 1.1 MVFG's at any time between two frames): trusts motion where both real frames agree, holds the ground (road, feet, wheels) inside both frames' colours | `nitidez = on` |
 | **VRS by contrast and motion** | Variable rate shading (tier 2): pixel shaders run once per 2x2 where a tile is flat or moving fast | `vrs = on` / `forte` |
+| **Modo Turbo** (1.1) | Holds a real frame rate: turns VRS up (on, then forte) while frames fall short and back down when there is room | `turbo = 30` / `40` / `60`, or F10 |
 | **VRAM pressure guard** | Past the card's budget, streamed textures drop one level until there is room again, instead of the driver paging the title's memory out | on by default (`LARP_VRAM_PRESSURE=0` turns it off) |
 | **Faster 16-bit shader math** | f16 narrowing in 19-24 operations instead of 43, bit-identical for all 2^32 inputs | always |
 | **Dynamic resolution** | Raises the upscaler's render size when the card has room, never below the one you chose | `resolucao_dinamica = 20` (target FPS) |
@@ -25,7 +26,8 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 | **VRAM reservation** (1.1) | On cards up to 10 GB the title's memory is reserved with Windows, which moves it off the card last (from Clancy 1.10) | on by default (`LARP_VRAM_RESERVE=0`) |
 | **Present queue** (1.1) | With frame generation, generated pictures are shown from a high-priority queue of their own instead of waiting behind the title's next frame | on with frame generation (`LARP_PRESENT_QUEUE=0`) |
 | **Frame generation up to 6x** (1.1) | 2x through AMD's FSR; 3x to 6x through MVFG, larp's own generator that runs on any card | `frame_generation = 4x`, `frame_generator = auto` |
-| **Lokes panel and F10** (1.1) | F9: a full size with the Lokes section, a Limit row (Shaders, VRAM, GPU or CPU) and CPU use. F10: VRS and Nitidez change while playing; "Record 60 s of fps" writes `logs\lokes-fps-*.csv` | F9 / F10 |
+| **Lokes panel and F10** (1.1) | F9: a full size with the Lokes section, a Limit row (Shaders, VRAM, GPU or CPU) and CPU use. F10: VRS, Nitidez and Modo Turbo change while playing; "Record 60 s of fps" writes `logs\lokes-fps-*.csv` | F9 / F10 |
+| **Launcher** (1.1) | Recommended settings for your PC, save backups and restore, option profiles, update in one click | `Lokes.exe` |
 | Tuned defaults | Stream budget by VRAM size, low-RAM mode on 16 GB PCs, recording thread priority, fat LTO + x86-64-v3 build | automatic |
 
 ## Requirements

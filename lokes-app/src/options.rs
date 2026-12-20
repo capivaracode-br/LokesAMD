@@ -34,6 +34,7 @@ pub const GROUPS: &[Group] = &[
             Spec { key: "nitidez", label: "Nitidez (anti-ghosting)", help: "Nosso anti-ghosting na geração de quadros do FSR. 'on' é o normal.", kind: Kind::Choice(&["off", "on", "0.5", "0.7", "0.9", "debug"]), default: "on" },
             Spec { key: "nitidez_vetores", label: "Vetores da Nitidez", help: "Troque para 'invertido' só se o ghosting piorar com a Nitidez ligada.", kind: Kind::Choice(&["normal", "invertido"]), default: "normal" },
             Spec { key: "vrs", label: "VRS (sombreamento variável)", help: "Pinta 2x2 pixels de uma vez onde a imagem é lisa ou se move rápido. 'forte' ganha mais e perde um pouco de nitidez.", kind: Kind::Choice(&["off", "on", "forte"]), default: "off" },
+            Spec { key: "turbo", label: "Modo Turbo", help: "Segura o FPS real escolhido: liga o VRS (on, depois forte) quando cai e volta quando sobra. Também no F10.", kind: Kind::Choice(&["off", "30", "40", "60"]), default: "off" },
             Spec { key: "resolucao_dinamica", label: "Resolução dinâmica", help: "Sobe a resolução interna quando sobra placa. O número é o fps alvo.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
             Spec { key: "chuva", label: "Chuva no mundo aberto", help: "Correção da chuva (VODKA / Enlil / KetcappDev).", kind: Kind::Choice(ON_OFF), default: "off" },
             Spec { key: "raio_x", label: "Raio-X (diagnóstico)", help: "Mede o tempo de cada etapa da placa e do processador e grava no log. Custa um pouco de fps.", kind: Kind::Choice(ON_OFF), default: "off" },
@@ -209,7 +210,7 @@ mod tests {
     fn every_key_is_one_launch_ps1_knows() {
         let known = "frame_rate stream_budget wave_lanes kept_mips_mb resolution antilag2 fsr_fg_version audio_gain \
                      audio_convolve upscaler_mode frame_generation frame_generator texture_detail coherent_views alias_reuse stream_loan \
-                     audio_thread nitidez nitidez_vetores vrs resolucao_dinamica raio_x chuva frame_generation_min \
+                     audio_thread nitidez nitidez_vetores vrs turbo resolucao_dinamica raio_x chuva frame_generation_min \
                      perfil_grafico trainer gpu_debug dstorage_workers dstorage_staging_mb pipeline_workers async_compute \
                      diagnostico log_memoria";
         for g in GROUPS {

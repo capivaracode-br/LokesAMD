@@ -25,7 +25,7 @@ cbuffer Constants : register(b0)
     uint flags;
     float nearp;    // the near and far plane distances
     float farp;
-    uint pad0;
+    uint pad0;      // pass 8: the generated frame's time as float bits (0: half-way, as FSR's)
 };
 
 // flags
@@ -521,6 +521,8 @@ bool near_edge(bool inA_, int2 q, float zP)
 // taken towards that mean, which is one image where the motion is right. Where the motion is not trusted (a
 // disocclusion, a wrong vector), FSR's pixel is left as it is: Nitidez never makes it worse than FSR.
 // v3 (Lokes, 15/12): dark ground trusted, and the lower part of the picture held to both frames' colours always.
+// v4 (Lokes 1.1): any time between the frames (pad0), not only half-way, for MVFG's 3x to 6x: the pixel came from
+// p - (1 - w) m in B and goes to p + w m in A, and the mean leans to the nearer frame.
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float2 near_motion(int2 q)
 {
@@ -548,13 +550,15 @@ float2 near_motion(int2 q)
         return;
     const float2 o2r = float2(rsz) / float2(osz);
     const float2 c = float2(p) + 0.5;
-    // The motion of what is at p half-way, in the picture's pixels: three steps of the fixed point.
+    // The generated frame's time, 0 (A) to 1 (B).
+    const float w = pad0 == 0u ? 0.5 : saturate(asfloat(pad0));
+    // The motion of what is at p then, in the picture's pixels: three steps of the fixed point.
     float2 m = near_motion(int2(c * o2r)) / o2r;
     [unroll] for (int it = 0; it < 2; ++it)
-        m = near_motion(int2((c - 0.5 * m) * o2r)) / o2r;
+        m = near_motion(int2((c - (1.0 - w) * m) * o2r)) / o2r;
     const float2 inv = 1.0 / float2(osz);
-    const float2 posB = c - 0.5 * m;
-    const float2 posA = c + 0.5 * m;
+    const float2 posB = c - (1.0 - w) * m;
+    const float2 posA = c + w * m;
     const float3 a0 = frameA.SampleLevel(linearClamp, posA * inv, 0.0).rgb;
     const float3 b0 = frameB.SampleLevel(linearClamp, posB * inv, 0.0).rgb;
     const float la = lum(a0), lb = lum(b0);
@@ -586,7 +590,7 @@ float2 near_motion(int2 q)
         const float strength = lerp(saturate(t), max(saturate(t), 0.9), ground);
         o = lerp(g.rgb, clamp(g.rgb, lo, hi), strength * hold);
         // Towards the two frames' mean only where the motion is trusted: that mean is one image only there.
-        const float3 mean = 0.5 * (a0 + b0);
+        const float3 mean = lerp(a0, b0, w);
         const float ghost = saturate((abs(lum(o) - lum(mean)) / max(max(lum(o), lum(mean)), 0.12) - 0.08) * 4.0);
         o = lerp(o, mean, strength * trust * ghost);
     }

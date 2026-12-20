@@ -274,6 +274,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::Reflex
         | Target::LokesVrs
         | Target::LokesNitidez
+        | Target::LokesTurbo
         | Target::LokesRecord => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
         // takes: 0 off, 1 on.
@@ -344,6 +345,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::AntiLag2 => larp_gpu::antilag::set(value == Some(1.0)),
         Target::LokesVrs => larp_gpu::lokes::ask_vrs(value.map(|v| v as f32)),
         Target::LokesNitidez => larp_gpu::lokes::ask_nitidez(value.map(|v| v as f32)),
+        Target::LokesTurbo => larp_gpu::lokes::ask_turbo(value.map(|v| v as f32)),
         // Recorded when chosen in the open menu, not when the file's value is given at the start.
         Target::LokesRecord => {
             if value == Some(1.0) && menu_open() {
@@ -413,6 +415,7 @@ fn ours_status(target: Target) -> String {
         Target::AntiLag2 => larp_gpu::antilag::status(),
         Target::LokesVrs => larp_gpu::lokes::vrs_status(),
         Target::LokesNitidez => larp_gpu::lokes::nitidez_status(),
+        Target::LokesTurbo => larp_gpu::lokes::turbo_status(),
         Target::LokesRecord => larp_gpu::lokes::record_status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
@@ -909,6 +912,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::AntiLag2
             | Target::LokesVrs
             | Target::LokesNitidez
+            | Target::LokesTurbo
             | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening
@@ -959,6 +963,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::AntiLag2
             | Target::LokesVrs
             | Target::LokesNitidez
+            | Target::LokesTurbo
             | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening

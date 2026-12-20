@@ -39,6 +39,8 @@ pub enum Target {
     LokesVrs,
     /// Lokes' Nitidez over FSR's generated frames (`larp_gpu::lokes` ask_nitidez): 0 off to 1.
     LokesNitidez,
+    /// Lokes' Modo Turbo (`larp_gpu::lokes` ask_turbo): the frame rate to hold, 0 off.
+    LokesTurbo,
     /// Lokes' frame recorder (`larp_gpu::lokes` record): 1 records the next 60 s.
     LokesRecord,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
@@ -89,7 +91,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("off"),
-            Target::LokesVrs | Target::LokesNitidez => Some("as options.ini"),
+            Target::LokesVrs | Target::LokesNitidez | Target::LokesTurbo => Some("as options.ini"),
             Target::LokesRecord => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
@@ -110,6 +112,7 @@ impl Target {
             | Target::AntiLag2
             | Target::LokesVrs
             | Target::LokesNitidez
+            | Target::LokesTurbo
             | Target::LokesRecord
             | Target::Upscaler
             | Target::Sharpening
@@ -469,9 +472,19 @@ pub const SETTINGS: &[Setting] = &[
         key: "lokes_nitidez",
         page: Page::Picture,
         label: "Nitidez (Lokes)",
-        about: "Lokes' anti-ghosting over FSR frame generation's pictures: how strongly what moved is corrected. Changes at once; the default is options.ini's nitidez.",
+        about: "Lokes' anti-ghosting over the pictures of frame generation (FSR, and MVFG at 2x to 6x): how strongly what moved is corrected. Changes at once; the default is options.ini's nitidez.",
         target: Target::LokesNitidez,
         choices: &[c("off", 0.0), c("low", 0.4), c("on", 0.7), c("high", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lokes_turbo",
+        page: Page::Picture,
+        label: "Modo Turbo (Lokes)",
+        about: "Lokes: holds a frame rate by turning Lokes VRS up (on, then forte) while the frames fall short and back down when there is room. Counts the title's frames, not frame generation's. Changes at once; the default is options.ini's turbo.",
+        target: Target::LokesTurbo,
+        choices: &[c("off", 0.0), c("30", 30.0), c("40", 40.0), c("60", 60.0)],
         when: When::Now,
         env: None,
     },

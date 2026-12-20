@@ -110,6 +110,7 @@ pub(crate) fn features() -> Vec<(&'static str, String, bool)> {
         ),
         ("VRS", vrs.clone(), vrs != "off"),
         ("Nitidez", nitidez.clone(), nitidez != "off"),
+        ("Turbo", crate::turbo::short().unwrap_or_else(|| "off".to_owned()), crate::turbo::short().is_some()),
         ("Raio-X", if raio_x { "on".to_owned() } else { "off".to_owned() }, raio_x),
     ]
 }
@@ -143,6 +144,7 @@ pub fn record() {
 
 /// One of the title's frames at the host's present.
 pub(crate) fn frame() {
+    crate::turbo::frame();
     if !RECORDING.load(Relaxed) {
         return;
     }
@@ -260,6 +262,12 @@ pub fn ask_nitidez(strength: Option<f32>) {
 }
 pub fn nitidez_status() -> String {
     crate::mvfg::nitidez_status()
+}
+pub fn ask_turbo(fps: Option<f32>) {
+    crate::turbo::ask(fps);
+}
+pub fn turbo_status() -> String {
+    crate::turbo::status()
 }
 
 #[cfg(test)]

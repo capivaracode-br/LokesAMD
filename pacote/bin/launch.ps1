@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; frame_generator = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -65,6 +65,7 @@ Check 'audio_thread' 'off|on' 'off or on'
 Check 'nitidez' 'off|on|debug|0?\.\d+|1' 'off, on, debug or a strength from 0.1 to 1'
 Check 'nitidez_vetores' 'normal|invertido' 'normal or invertido'
 Check 'vrs' 'off|on|forte' 'off, on or forte'
+Check 'turbo' 'off|on|30|40|60' 'off, on, 30, 40 or 60'
 Check 'resolucao_dinamica' 'off|\d{2}' 'off or a frame rate (15 to 60)'
 Check 'raio_x' 'off|on' 'off or on'
 Check 'chuva' 'off|on' 'off or on'
@@ -170,6 +171,7 @@ switch ($opt['nitidez']) {
 if ($opt['nitidez_vetores'] -eq 'invertido') { $env:LARP_MVFG_OFF = 'mvflip' }
 # Tecnologias do Lokes: VRS (sombreamento variavel), resolucao dinamica, Raio-X (tempo de cada etapa na placa).
 if ($opt['vrs'] -ne 'off') { $env:LARP_VRS = $opt['vrs'] }
+if ($opt['turbo'] -ne 'off') { $env:LARP_LOKES_TURBO = $opt['turbo'] }
 if ($opt['resolucao_dinamica'] -ne 'off') { $env:LARP_DRS = $opt['resolucao_dinamica'] }
 if ($opt['raio_x'] -eq 'on') { $env:LARP_CARD_TIMES = '1' }
 # Chuva (VODKA / Enlil / KetcappDev): devolve a chuva caindo no mundo aberto; missoes e cutscenes ficam com a delas.
@@ -264,7 +266,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "Lokes - port AMD do larp (creditos em CREDITOS.txt)"
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
-Write-Host "Nitidez (anti-ghosting): $($opt['nitidez']); VRS: $($opt['vrs']); resolucao dinamica: $($opt['resolucao_dinamica']); Raio-X: $($opt['raio_x'])"
+Write-Host "Nitidez (anti-ghosting): $($opt['nitidez']); VRS: $($opt['vrs']); Modo Turbo: $($opt['turbo']); resolucao dinamica: $($opt['resolucao_dinamica']); Raio-X: $($opt['raio_x'])"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 if ($vramGB -gt 0) { Write-Host "VRAM: $vramGB GB, mips guardados: $($opt['kept_mips_mb']) MB" }
 Write-Host "perfil grafico: $($opt['perfil_grafico'])"

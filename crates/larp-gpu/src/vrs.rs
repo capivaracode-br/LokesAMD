@@ -20,12 +20,37 @@ use windows::core::Interface;
 /// The thresholds' scale (1 on, 2 forte), 0 off: the F10 menu's choice ([`ask`]) once it made one, else
 /// `LARP_VRS` as the launch set it.
 fn strength() -> f32 {
+    base().max(f32::from_bits(BOOST.load(Relaxed)))
+}
+
+/// The strength the player chose, without the Modo Turbo's.
+fn base() -> f32 {
     let asked = LIVE.load(Relaxed);
     if asked != NONE {
         return f32::from_bits(asked);
     }
     static STRENGTH: OnceLock<f32> = OnceLock::new();
     *STRENGTH.get_or_init(|| started(std::env::var("LARP_VRS").ok().as_deref()))
+}
+
+/// The Modo Turbo's floor under the strength (`crate::turbo`), as f32 bits: 0 none.
+static BOOST: AtomicU32 = AtomicU32::new(0);
+
+/// The Modo Turbo (`crate::turbo`): the strength is at least `floor` (0 none, 1 on, 2 forte) from the next
+/// frame, over the player's own choice; 0 gives the player's back.
+pub(crate) fn boost(floor: f32) {
+    let floor = floor.clamp(0.0, 2.0);
+    if BOOST.swap(floor.to_bits(), Relaxed) != floor.to_bits() {
+        tracing::info!(floor, strength = strength(), "Lokes VRS: floor set by the Modo Turbo");
+    }
+    if strength() <= 0.0 {
+        READY.store(false, Relaxed);
+    }
+}
+
+/// Whether the card can take the map at all (tier 2), for the Modo Turbo's line.
+pub(crate) fn can() -> bool {
+    tile().is_some()
 }
 
 /// `LARP_VRS`'s value as a strength.
