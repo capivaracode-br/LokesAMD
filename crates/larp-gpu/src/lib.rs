@@ -30,6 +30,7 @@ mod heaps;
 mod hitch;
 mod sparse;
 pub mod cardmem;
+mod drivercache;
 mod hostmem;
 mod lowram;
 mod poolheap;
