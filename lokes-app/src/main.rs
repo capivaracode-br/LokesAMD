@@ -54,6 +54,8 @@ struct App {
     // Jogar's steps
     game_dir: Option<String>,
     cache_bytes: u64,
+    /// The logo, for the sidebar.
+    logo: Option<egui::TextureHandle>,
 }
 
 /// The package's folder: the app's own when it has bin\launch.ps1, its parent when the app is in bin\,
@@ -93,6 +95,10 @@ impl App {
             log: None,
             game_dir: None,
             cache_bytes: 0,
+            logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
+                let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+                cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
+            }),
         };
         // LOKES_PAGE=opcoes|benchmark|logs: open on that page (for a shortcut of its own).
         app.page = match std::env::var("LOKES_PAGE").unwrap_or_default().as_str() {
@@ -249,22 +255,25 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         ui.add_space(8.0);
-        // The logo: the name, slanted, and a pink tag under it.
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 74.0), Sense::hover());
+        // The logo: the L mark, the name beside it, and a pink tag under the name.
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 72.0), Sense::hover());
         let p = ui.painter();
-        let g = p.layout_no_wrap("LOKES".into(), bold(40.0), Color32::WHITE);
-        let at = Pos2::new(rect.left() + 6.0, rect.top());
-        // A slight slant: the word, then a pink shadow under it.
-        p.galley(at + Vec2::new(2.0, 3.0), g.clone(), PINK.gamma_multiply(0.6));
+        let mark = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 4.0), Vec2::splat(64.0));
+        if let Some(logo) = &self.logo {
+            p.image(logo.id(), mark, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
+        let g = p.layout_no_wrap("LOKES".into(), bold(32.0), Color32::WHITE);
+        let at = Pos2::new(mark.right() + 10.0, rect.top() + 2.0);
+        p.galley(at + Vec2::new(2.0, 2.0), g.clone(), PINK.gamma_multiply(0.6));
         p.galley(at, g.clone(), Color32::WHITE);
-        let tag = Rect::from_min_size(Pos2::new(rect.left() + 34.0, rect.top() + g.size().y - 4.0), Vec2::new(132.0, 26.0));
-        let skew = 6.0;
+        let tag = Rect::from_min_size(Pos2::new(at.x, at.y + g.size().y + 2.0), Vec2::new(118.0, 22.0));
+        let skew = 5.0;
         p.add(egui::Shape::convex_polygon(
             vec![tag.left_top() + Vec2::new(skew, 0.0), tag.right_top() + Vec2::new(skew, 0.0), tag.right_bottom(), tag.left_bottom()],
             PINK,
             Stroke::new(2.0_f32, BG),
         ));
-        p.text(tag.center() + Vec2::new(skew / 2.0, 0.0), egui::Align2::CENTER_CENTER, "AMD EDITION", bold(14.0), Color32::WHITE);
+        p.text(tag.center() + Vec2::new(skew / 2.0, 0.0), egui::Align2::CENTER_CENTER, "AMD EDITION", bold(12.5), Color32::WHITE);
         ui.add_space(22.0);
         for (page, icon, name) in [
             (Some(Page::Jogar), "▶", "Jogar"),
@@ -928,6 +937,9 @@ fn fps_chart(ui: &mut egui::Ui, samples: &[logs::Sample]) {
     p.text(Pos2::new(rect.right(), outer.bottom() - 2.0), egui::Align2::RIGHT_BOTTOM, format!("{mins:.0} min"), egui::FontId::proportional(11.0), DIM);
 }
 
+/// The logo (assets/lokes-128.png): the window's icon and the sidebar's mark.
+const LOGO_PNG: &[u8] = include_bytes!("../assets/lokes-128.png");
+
 /// The bytes of the files under `dir`, `depth` folders down.
 fn dir_size(dir: &Path, depth: u32) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
@@ -1046,6 +1058,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lokes")
             .with_decorations(false)
+            .with_icon(std::sync::Arc::new(eframe::icon_data::from_png_bytes(LOGO_PNG).unwrap_or_default()))
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([900.0, 620.0]),
         ..Default::default()

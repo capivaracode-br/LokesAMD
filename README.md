@@ -1,3 +1,5 @@
+<p align="center"><img src="lokes-app/assets/lokes-1024.png" width="160" alt="Lokes"></p>
+
 # Lokes
 
 **Lokes** is a community-driven fork of **larp**, the compatibility layer that runs an Xbox Series title natively on Windows from files you supply. It is built on [LarpCity](README.larpcity.md) and takes fixes from Clancy, VODKA and many others, every one credited.
