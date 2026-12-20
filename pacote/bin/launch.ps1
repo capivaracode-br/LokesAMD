@@ -205,9 +205,10 @@ if ($opt['log_memoria'] -eq 'on') {
 # Numa RX 7600 (Series S, upscaler a 0.5, texturas 1 abaixo) o jogo usou 7,9 GB num orcamento de 7,1
 # e a placa ficou 97% ocupada a 8-17 fps; sombras com ray tracing, volumetricos e reflexos sao os mais
 # pesados na GPU, e as texturas de pessoas e veiculos na VRAM. menu: nada gravado (o F10 decide).
+# Volumetricos em medium (1.1): em low a nevoa vira manchas de "fumaca" dentro de casas e lojas.
 $leve = [ordered]@{
     rt_directional_shadows = 'low'; rt_local_shadows = 'low'; rt_dynamic_shadows = 'off'; rt_lod_light_shadows = 'off'
-    bvh_quality = 'low'; volumetrics_quality = 'low'; volumetrics_lighting_quality = 'low'
+    bvh_quality = 'low'; volumetrics_quality = 'medium'; volumetrics_lighting_quality = 'medium'
     reflection_quality = 'low'; mirror_quality = 'low'; shadow_soft_shadows = 'low'; local_shadow_quality = 'medium'
     global_illumination_quality = 'medium'; subsurface_scatter_quality = 'medium'; deepsurface_quality = 'medium'
     people_texture_limit = 'medium'; people_props_texture_limit = 'medium'; vehicle_texture_limit = 'medium'
