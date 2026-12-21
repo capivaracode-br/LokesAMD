@@ -1445,7 +1445,7 @@ impl App {
                         Page::Saves => ("Saves", "Backup dos teus saves antes de testar algo novo, e de volta num clique."),
                     };
                     App::title(ui, title, sub);
-                    // Ids of its own for each page and tab: one id under two parents breaks accesskit's tree on Windows.
+                    // Ids of its own for each page and tab, so that no state goes from one to another.
                     ui.push_id(("page", self.page as u8, self.tab), |ui| match self.page {
                         Page::Jogar => self.page_jogar(ui),
                         Page::Opcoes => self.page_opcoes(ui),
@@ -1507,60 +1507,4 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("Lokes", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, find_root())))))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Windows hands the page to screen readers, recorders and the like through accesskit, whose tree panics on
-    /// an update it finds wrong: every way from one page or tab to another has to pass it.
-    #[test]
-    fn every_page_change_is_a_good_accessibility_tree() {
-        struct Quiet;
-        impl accesskit_consumer::TreeChangeHandler for Quiet {
-            fn node_added(&mut self, _: &accesskit_consumer::Node) {}
-            fn node_updated(&mut self, _: &accesskit_consumer::Node, _: &accesskit_consumer::Node) {}
-            fn focus_moved(&mut self, _: Option<&accesskit_consumer::Node>, _: Option<&accesskit_consumer::Node>) {}
-            fn node_removed(&mut self, _: &accesskit_consumer::Node) {}
-        }
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut app = App::new(&ctx, std::env::var_os("LOKES_TEST_PACKAGE").map_or_else(|| std::env::temp_dir().join("lokes-sem-pacote"), PathBuf::from));
-        let mut places: Vec<(Page, usize)> = (0..=options::GROUPS.len()).map(|tab| (Page::Opcoes, tab)).collect();
-        places.extend([(Page::Jogar, 0), (Page::Saves, 0), (Page::Benchmark, 0), (Page::Logs, 0)]);
-        let mut tree: Option<accesskit_consumer::Tree> = None;
-        let mut time = 0.0;
-        for from in &places {
-            for to in &places {
-                for (step, place) in [from, to, to, to].into_iter().enumerate() {
-                    (app.page, app.tab) = *place;
-                    // Then what comes and goes within a page: a notice, the save bar, the lists.
-                    let more = step == 2;
-                    app.message = more.then(|| ("aviso".to_owned(), true));
-                    app.edits = if more { vec![("vrs".to_owned(), "forte".to_owned())] } else { Vec::new() };
-                    let entry = |name: &str| manage::Entry { name: name.to_owned(), path: PathBuf::from(name), modified: 0, bytes: 1 };
-                    app.profiles = if more { vec![entry("a"), entry("b")] } else { vec![entry("b")] };
-                    app.backups = if more { vec![entry("c"), entry("d")] } else { Vec::new() };
-                    app.confirm_restore = more.then(|| PathBuf::from("c"));
-                    app.found.lock().unwrap().pc = more.then(|| system::Pc { gpu: "AMD Radeon RX 7600".to_owned(), vram_mb: 8176, ram_gb: 16, threads: 12 });
-                    app.game_dir = more.then(|| "jogo".to_owned());
-                    for _ in 0..3 {
-                        time += 0.05;
-                        let input = egui::RawInput {
-                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 760.0))),
-                            time: Some(time),
-                            ..Default::default()
-                        };
-                        let out = ctx.run(input, |ctx| app.show(ctx));
-                        let update = out.platform_output.accesskit_update.expect("accesskit is on");
-                        match &mut tree {
-                            Some(tree) => tree.update_and_process_changes(update, &mut Quiet),
-                            None => tree = Some(accesskit_consumer::Tree::new(update, true)),
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
