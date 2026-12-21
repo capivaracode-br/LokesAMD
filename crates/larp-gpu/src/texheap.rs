@@ -85,6 +85,18 @@ fn sized() -> bool {
     })
 }
 
+/// The shim's `sized`: 0 one pool, 1 the classes by size, 2 the classes of the small textures (4 MB at most) in
+/// heaps of half that size, on a card short of memory (`crate::cardmem::small_heaps`).
+fn classes() -> i32 {
+    // (The first figures, where no frame asked for them yet.)
+    let _ = crate::cardmem::figures();
+    match (sized(), crate::cardmem::small_heaps()) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+    }
+}
+
 /// The allocator and its pools (the shim's `Heaps`), kept for the run.
 struct Allocator(*mut c_void);
 // SAFETY: D3D12 Memory Allocator's allocator is made for use from any
@@ -105,7 +117,7 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                     let adapter: IDXGIAdapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))?
                         .EnumAdapterByLuid(host.device.GetAdapterLuid())?;
                     let mut allocator = std::ptr::null_mut();
-                    larp_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), BLOCK, sized().into(), &mut allocator)
+                    larp_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), BLOCK, classes(), &mut allocator)
                         .ok()?;
                     Ok(Allocator(allocator))
                 })()

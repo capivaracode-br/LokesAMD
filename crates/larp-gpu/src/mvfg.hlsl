@@ -527,7 +527,7 @@ float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float2 near_motion(int2 q)
 {
     float nearest = -1.0;
-    float2 m = float2(0.0, 0.0);
+    int2 at = q;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -537,11 +537,11 @@ float2 near_motion(int2 q)
             if (z > nearest)
             {
                 nearest = z;
-                m = mB(n);
+                at = n;
             }
         }
     }
-    return m;
+    return mB(at);
 }
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
@@ -553,9 +553,18 @@ float2 near_motion(int2 q)
     // The generated frame's time, 0 (A) to 1 (B).
     const float w = pad0 == 0u ? 0.5 : saturate(asfloat(pad0));
     // The motion of what is at p then, in the picture's pixels: three steps of the fixed point.
-    float2 m = near_motion(int2(c * o2r)) / o2r;
-    [unroll] for (int it = 0; it < 2; ++it)
-        m = near_motion(int2((c - (1.0 - w) * m) * o2r)) / o2r;
+    // v5 (Lokes 1.1): the same picture (to one step of 255) for less: the steps stop once the guess stays on its texel (what stands still:
+    // the next step would read the same), and the box below is read only where the pixel is outside its middle.
+    int2 at = int2(c * o2r);
+    float2 m = near_motion(at) / o2r;
+    [loop] for (int it = 0; it < 2; ++it)
+    {
+        const int2 next = int2((c - (1.0 - w) * m) * o2r);
+        if (all(next == at))
+            break;
+        at = next;
+        m = near_motion(at) / o2r;
+    }
     const float2 inv = 1.0 / float2(osz);
     const float2 posB = c - (1.0 - w) * m;
     const float2 posA = c + w * m;
@@ -575,17 +584,23 @@ float2 near_motion(int2 q)
     const float4 g = outImg[p];
     float3 o = g.rgb;
     const float hold = max(trust, 0.75 * ground);
-    if (hold > 0.0)
+    [branch] if (hold > 0.0)
     {
         const float spread = 1.0 + ground;
         float3 lo = min(a0, b0), hi = max(a0, b0);
-        [unroll] for (int nb = 0; nb < 8; ++nb)
+        // The box only grows from its middle's two colours: a pixel already between them is not moved by it. Between
+        // them but for the rounding to the picture's 8 bits (half a step), the box moved it by that much at most.
+        const float slack = (flags & F_HDR) != 0u ? 0.0 : 0.6 / 255.0;
+        [branch] if (any(g.rgb < lo - slack) || any(g.rgb > hi + slack))
         {
-            const float2 off = spread * float2(nb < 3 ? float(nb) - 1.0 : nb == 3 ? -1.0 : nb == 4 ? 1.0 : float(nb) - 6.0, nb < 3 ? -1.0 : nb < 5 ? 0.0 : 1.0);
-            const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
-            const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
-            lo = min(lo, min(a, b));
-            hi = max(hi, max(a, b));
+            [unroll] for (int nb = 0; nb < 8; ++nb)
+            {
+                const float2 off = spread * float2(nb < 3 ? float(nb) - 1.0 : nb == 3 ? -1.0 : nb == 4 ? 1.0 : float(nb) - 6.0, nb < 3 ? -1.0 : nb < 5 ? 0.0 : 1.0);
+                const float3 a = frameA.SampleLevel(linearClamp, (posA + off) * inv, 0.0).rgb;
+                const float3 b = frameB.SampleLevel(linearClamp, (posB + off) * inv, 0.0).rgb;
+                lo = min(lo, min(a, b));
+                hi = max(hi, max(a, b));
+            }
         }
         const float strength = lerp(saturate(t), max(saturate(t), 0.9), ground);
         o = lerp(g.rgb, clamp(g.rgb, lo, hi), strength * hold);

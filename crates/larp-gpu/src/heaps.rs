@@ -31,7 +31,7 @@
 //!
 //! **Heaps go back.** A piece is taken from the fullest heap that has room
 //! for it, so that pieces gather in few heaps and the others empty. A heap
-//! with every piece free is released, but for one spare of each kind kept
+//! with every piece free is released, but for one spare of each kind (and size) kept
 //! empty for the next buffers: made and let go every frame, they would
 //! otherwise make and release a heap at the boundary, also while the card's
 //! use is past the layer's target, where it stays on a small card. So
@@ -59,6 +59,11 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 /// A heap's size, and the largest buffer cut from one (larger ones are
 /// committed, as before).
 const HEAP: u64 = 128 << 20;
+/// On a card short of memory (`crate::cardmem::small_heaps`), the heaps in the card's memory by the largest piece
+/// they are cut into: a small heap empties, and goes back to the system, sooner, and a small piece still in use does
+/// not hold the heap of large ones. Replaying one load of 820 MB in pieces of 64 KiB to 8 MB, heaps of 128 MB had
+/// 468 MB free (as an RX 7600 showed while driving: about 250 to 670), of 32 MB 372, these 253.
+const SMALL_HEAPS: [(u64, u64); 3] = [(1 << 20, 8 << 20), (4 << 20, 16 << 20), (MOST, 32 << 20)];
 const MOST: u64 = 32 << 20;
 /// What a buffer is placed on (`D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT`).
 const STEP: u64 = 64 << 10;
@@ -85,8 +90,18 @@ impl Kind {
     }
 }
 
+/// The size of the heaps of `kind` a piece of `len` bytes is cut from.
+fn heap_size(kind: Kind, len: u64) -> u64 {
+    if kind != Kind::Card || !crate::cardmem::small_heaps() {
+        return HEAP;
+    }
+    SMALL_HEAPS.iter().find(|&&(most, _)| len <= most).map_or(HEAP, |&(_, size)| size)
+}
+
 struct Heap {
     heap: ID3D12Heap,
+    /// Its size: [`heap_size`] when it was made.
+    size: u64,
     /// Free pieces: offset to length, none touching another.
     free: BTreeMap<u64, u64>,
     /// Their bytes.
@@ -98,7 +113,7 @@ struct Heap {
 
 impl Heap {
     fn empty(&self) -> bool {
-        self.free_bytes == HEAP
+        self.free_bytes == self.size
     }
 }
 
@@ -142,6 +157,7 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; 4]> {
 /// that empties goes by the rule for empty heaps, as any other.
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
+    let size = heap_size(kind, len);
     {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
@@ -150,7 +166,8 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             .iter()
             .enumerate()
             .filter_map(|(i, h)| {
-                let h = h.as_ref()?;
+                // (Heaps of the full size, made before the card's figures were known, take any piece.)
+                let h = h.as_ref().filter(|h| h.size == size || h.size == HEAP)?;
                 let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
                 Some((h.free_bytes, i, at, n))
             })
@@ -171,7 +188,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
     }
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: size,
         Properties: match kind {
             Kind::Card => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
@@ -198,8 +215,11 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
         return None;
     };
-    crate::made::at("heap of placed buffers", HEAP);
-    crate::hostmem::heap_of_pieces(kind.place(), HEAP);
+    crate::made::at("heap of placed buffers", size);
+    crate::hostmem::heap_of_pieces(kind.place(), size);
+    if kind == Kind::Card {
+        CARD_HEAPS_MADE.fetch_add(1, Ordering::Relaxed);
+    }
     crate::residency::set_heap(
         device,
         &heap,
@@ -207,10 +227,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     );
     crate::host::name(&heap, || "a heap of placed buffers".into());
     let mut free = BTreeMap::new();
-    if HEAP > len {
-        free.insert(len, HEAP - len);
+    if size > len {
+        free.insert(len, size - len);
     }
-    let made = Heap { heap: heap.clone(), free, free_bytes: HEAP - len, empty_since: None };
+    let made = Heap { heap: heap.clone(), size, free, free_bytes: size - len, empty_since: None };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
     let number = match pool.heaps.iter().position(Option::is_none) {
@@ -256,7 +276,9 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
         if h.empty() && kind == Kind::Card as usize {
             h.empty_since = Some(crate::host::now_ms());
         }
-        let other_empty = || pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty));
+        let size = h.size;
+        let other_empty =
+            || pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(|h| h.size == size && h.empty()));
         if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
             pool.heaps[heap].take()
         } else {
@@ -271,7 +293,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
 fn release(kind: usize, released: Option<Heap>) {
     if let Some(h) = released {
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, HEAP);
+        crate::hostmem::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
     }
@@ -319,6 +341,21 @@ pub(crate) fn trim_idle_card_spare() {
         }
         release(kind, released);
     }
+}
+
+/// Heaps made in the card's memory since the start.
+static CARD_HEAPS_MADE: AtomicU64 = AtomicU64::new(0);
+
+/// For the account's line (`crate::cardmem`): the heaps of buffers in the card's memory, their bytes and those of
+/// them in no piece, and how many were made since the start.
+pub(crate) fn card_heaps() -> [u64; 4] {
+    let (mut count, mut bytes, mut free) = (0, 0, 0);
+    for h in pools()[Kind::Card as usize].heaps.iter().flatten() {
+        count += 1;
+        bytes += h.size;
+        free += h.free_bytes;
+    }
+    [count, bytes, free, CARD_HEAPS_MADE.load(Ordering::Relaxed)]
 }
 
 /// Spare card heaps [`trim_idle_card_spare`] released.

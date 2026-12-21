@@ -4045,6 +4045,24 @@ pub(crate) fn owned_sends(number: u64) -> Vec<OwnedSend> {
     sends
 }
 
+/// The uploads waiting so far, as [`owned_sends`] but for the readback objects' (which stay, in their order: they go
+/// on the graphics queue, `Host::small_and_heap_send`), taken at the start of submission `number`'s preparation
+/// (`Host::early_send`); none while they are under `least` bytes together.
+pub(crate) fn owned_sends_early(number: u64, least: u64) -> Vec<OwnedSend> {
+    let mut s = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
+    let goes = |send: &OwnedSend| send.copy.readback().is_none();
+    if s.sends.iter().filter(|send| goes(send)).map(|send| send.len).sum::<u64>() < least {
+        return Vec::new();
+    }
+    let (sends, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut s.sends).into_iter().partition(goes);
+    OWNED_WAITING.store(!stay.is_empty(), Ordering::Release);
+    s.sends = stay;
+    for send in &sends {
+        s.staging.taken(send.arena, number);
+    }
+    sends
+}
+
 fn insert_entry<S>(
     map: &mut BTreeMap<(u64, usize), Entry<S>>,
     key: (u64, usize),

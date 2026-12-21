@@ -61,6 +61,13 @@ pub(crate) fn opt_copy_batch() -> bool {
     env_bool(&ON, "LARP_OPT_COPY_BATCH", "copy-upload batching & coalescing")
 }
 
+/// Bytes waiting for the copy queue go at the start of a submission's preparation (`Host::early_send`).
+#[inline]
+pub(crate) fn copy_early() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_COPY_EARLY", "uploads sent to the copy queue at the start of a submission")
+}
+
 #[inline]
 pub(crate) fn opt_view_mirror() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

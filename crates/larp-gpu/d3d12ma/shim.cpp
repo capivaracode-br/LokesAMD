@@ -49,7 +49,7 @@ static D3D12_HEAP_FLAGS holds(int target) {
 }
 
 // The allocator and its pools of heaps of `block` bytes.
-extern "C" HRESULT larp_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, BOOL sized,
+extern "C" HRESULT larp_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, int sized,
                                           Heaps** heaps) {
     *heaps = nullptr;
     D3D12MA::ALLOCATOR_DESC desc = {};
@@ -62,8 +62,11 @@ extern "C" HRESULT larp_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapt
     made.sized = sized != 0;
     // With `sized`, the classes of small pieces in smaller heaps: a quarter of `block` for the 4 KiB
     // ones, half for those of 4 MB at most; `block` for the targets and the largest.
-    const UINT64 quarter = block >= (16ULL << 20) ? block / 4 : block;
-    const UINT64 half = block >= (16ULL << 20) ? block / 2 : block;
+    // With `sized` 2 (a card short of memory) those classes' heaps are half that size: a heap goes back
+    // to the system only once it is empty, and a smaller one empties sooner.
+    const int less = sized == 2 ? 2 : 1;
+    const UINT64 quarter = block >= (32ULL << 20) ? block / 4 / less : block;
+    const UINT64 half = block >= (32ULL << 20) ? block / 2 / less : block;
     const UINT64 sizes[5] = { made.sized ? half : block, block, made.sized ? quarter : block, half, block };
     const int count = made.sized ? 5 : 3;
     HRESULT hr = D3D12MA::CreateAllocator(&desc, &made.allocator);

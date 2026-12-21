@@ -227,6 +227,9 @@ fn look() -> (Option<Figures>, u64) {
     }
     let looked = (l.figures, l.heaps);
     drop(l);
+    if let Some(f) = looked.0 {
+        TIGHT.get_or_init(|| small_heaps_for(std::env::var("LARP_SMALL_HEAPS").ok().as_deref(), f.budget));
+    }
     reserve_look(host, looked.0);
     looked
 }
@@ -526,6 +529,35 @@ pub(crate) fn share_pool() -> bool {
 /// size: a card of 10 GB has about 9.)
 const SHARE_UNDER: u64 = 10 << 30;
 
+/// Whether the layer's heaps are small ones ([`small_heaps`]), by the first figures there are and then for the run.
+static TIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// [`small_heaps`]' rule: `LARP_SMALL_HEAPS=1` or `0` for the run, else a budget under [`SHARE_UNDER`].
+fn small_heaps_for(asked: Option<&str>, budget: u64) -> bool {
+    match asked.map(str::trim) {
+        Some("1" | "on") => true,
+        Some("0" | "off") => false,
+        _ => budget < SHARE_UNDER,
+    }
+}
+
+/// Whether the heaps the layer cuts buffers and small textures from are made small (`crate::heaps`,
+/// `crate::texheap`): on a card short of memory. A heap goes back to the system only once every piece of it is
+/// free, so one buffer still in use holds all of it: in 53 minutes of driving on an RX 7600 (8 GB) the use was 436
+/// to 883 MB past the target with 645 to 1,343 MB free inside the layer's heaps, about 250 to 670 of them in the 128 MB
+/// heaps of buffers. No look is taken here (asked under other locks): before the first one, no.
+pub(crate) fn small_heaps() -> bool {
+    TIGHT.get().copied().unwrap_or(false)
+}
+
+#[test]
+fn heaps_are_small_on_a_card_under_ten_gb_unless_asked_otherwise() {
+    assert!(small_heaps_for(None, 7_094 << 20));
+    assert!(!small_heaps_for(None, 11 << 30));
+    assert!(small_heaps_for(Some("1"), 15 << 30));
+    assert!(!small_heaps_for(Some(" 0 "), 7_094 << 20));
+}
+
 /// Whether the small host copies are packed into heaps they share (`crate::copyheaps`): on
 /// every AMD card, and on any card whose budget is under [`SHARE_UNDER`] ([`packs_on`]). A
 /// committed buffer of 64 KiB takes 256 KiB on AMD's driver whatever the card's size (about
@@ -618,6 +650,12 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
             mb(all.saturating_sub(pooled))
         )
     });
+    let [count, bytes, free, made] = crate::heaps::card_heaps();
+    let heaps = format!(
+        "{heaps}; the buffers' heaps on the card: {count} of {} MB in all, {} MB of them free, {made} made since the start",
+        mb(bytes),
+        mb(free)
+    );
     format!(
         "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \

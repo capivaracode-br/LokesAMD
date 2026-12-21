@@ -34,6 +34,10 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
                      da placa por ultimo (LARP_VRAM_RESERVE=0 desliga)
   Fila de apresentacao  (1.1) com geracao de quadros, as imagens geradas vao por uma fila de alta
                      prioridade e nao esperam o proximo quadro do jogo (LARP_PRESENT_QUEUE=0 desliga)
+  Blocos pequenos    (1.1) em placas de ate 10 GB, a memoria da placa e reservada em blocos menores, que
+                     voltam ao Windows quando esvaziam (LARP_SMALL_HEAPS=0 desliga)
+  Copia adiantada    (1.1) os dados do quadro atravessam o PCIe enquanto o processador prepara o
+                     envio, e a placa espera menos por eles (LARP_COPY_EARLY=0 desliga)
   Geracao de quadros (1.1) frame_generation 2x a 6x: 2x pelo FSR da AMD; 3x ou mais pelo MVFG, o
                      gerador do proprio larp (frame_generator = auto, fsr ou mvfg)
 
