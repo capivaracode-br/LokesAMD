@@ -25,7 +25,8 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
   Guarda de VRAM     passou do limite da placa: texturas um nivel abaixo ate sobrar espaco
   Nitidez            anti-ghosting nos quadros gerados, do FSR e (1.1) do MVFG 2x a 6x (nitidez = on)
   VRS                sombreamento variavel por contraste e movimento (vrs = on/forte, desligado)
-  Modo Turbo         (1.1) segura um FPS real (turbo = 30/40/60): liga o VRS quando cai e volta
+  Modo Turbo         (1.1) segura um FPS real (turbo = 25/30/40/60): liga o VRS e por ultimo baixa a
+                     resolucao interna um degrau quando cai, e volta
                      quando sobra; tambem no F10 (desligado)
   Raio-X             mede placa e processador etapa por etapa no log (raio_x = on, desligado)
   Chuva              correcao da chuva no mundo aberto (chuva = on, desligado)

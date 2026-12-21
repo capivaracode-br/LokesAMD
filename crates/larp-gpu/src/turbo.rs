@@ -1,13 +1,19 @@
 //! Lokes' Modo Turbo: holds a frame rate by turning Lokes VRS up while the title's frames fall short of it,
-//! and back down once there is room again.
+//! then the render size one step down, and back once there is room again.
 //!
 //! The title's frames (not frame generation's pictures) are counted at the host's present ([`frame`], from
 //! `crate::lokes::frame`) in windows of [`WINDOW`]. Each window's rate goes to [`Turbo::step`]: two windows
-//! in a row under 95 % of the target raise the level (0 nothing, 1 VRS on, 2 VRS forte), four in a row over
-//! 120 % lower it, and after each change the next two windows are not judged, so that the change shows first.
-//! Windows while pipelines are being made (the frame falls for the shaders, not for the shading) are not
-//! judged either. The level is a floor under the player's own VRS ([`crate::vrs::boost`]): what they chose
-//! stays the least.
+//! in a row under 95 % of the target raise the level (0 nothing, 1 VRS on, 2 VRS forte, 3 VRS forte and the
+//! render size one step under the one launched with, 0.58 to 0.5 of the output's), four in a row over 120 %
+//! lower it, and after each change the next two windows are not judged, so that the change shows first (after
+//! a change of the render size, fifteen: 30 s, as the dynamic resolution keeps its steps apart, for each makes
+//! the title's targets again, a short pause). Not judged either: windows while pipelines are being made (the
+//! frame falls for the shaders, not for the shading), and windows of a menu, a load or a scene standing still
+//! (at 45 frames a second or more and half again the target: on an RX 7600 at 30 the level went down at 41 to
+//! 60 a second and back up 10 s later, six times in 50 minutes). The VRS level is a floor under the player's
+//! own VRS ([`crate::vrs::boost`]): what they chose stays the least. Level 3 only where the render size can go
+//! down live (an upscaler answers and the title's frame reset is hooked: `crate::dlss::live`), the one
+//! launched with is over 0.5, and Lokes' dynamic resolution (`LARP_DRS`) is off, which moves it itself.
 //!
 //! The target: `LARP_LOKES_TURBO` as the launch set it (`30`, `40`, `60`, or `on` for 30; off without it),
 //! or the F10 menu's ([`ask`]) once it chose one.
@@ -19,8 +25,12 @@ use std::time::{Duration, Instant};
 
 /// A judged window's length.
 const WINDOW: Duration = Duration::from_secs(2);
-/// The highest level: VRS forte.
-const TOP: u8 = 2;
+/// The highest level with VRS alone: forte.
+const VRS_TOP: u8 = 2;
+/// The level that also takes the render size a step down.
+const SMALLER: u8 = 3;
+/// The render size of level [`SMALLER`], of the output's (FSR's performance).
+const SMALLER_SCALE: f64 = 0.5;
 
 /// The menu's target, in frames a second; [`NONE`] before it chose one (then the launch's).
 static LIVE: AtomicU32 = AtomicU32::new(NONE);
@@ -58,9 +68,13 @@ pub fn ask(fps: Option<f32>) {
     }
     if target() == 0 {
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let smaller = state.as_ref().is_some_and(|s| s.turbo.level == SMALLER);
         *state = None;
         drop(state);
         crate::vrs::boost(0.0);
+        if smaller {
+            crate::dlss::ask_scale(launched_scale());
+        }
     }
 }
 
@@ -84,12 +98,14 @@ pub(crate) struct Turbo {
 
 impl Turbo {
     /// Judges a window: `fps` its rate, `target` the one to hold, `skip` a window not to judge.
-    pub(crate) fn step(&mut self, fps: f32, target: u32, skip: bool) -> Move {
+    pub(crate) fn step(&mut self, fps: f32, target: u32, skip: bool, top: u8) -> Move {
         if self.cool > 0 {
             self.cool -= 1;
             return Move::Stay;
         }
-        if skip || target == 0 {
+        // A menu, a load, a scene standing still: far over any target.
+        let idle = fps >= 45.0_f32.max(target as f32 * 1.5);
+        if skip || target == 0 || idle {
             self.low = 0;
             self.high = 0;
             return Move::Stay;
@@ -105,16 +121,16 @@ impl Turbo {
             self.low = 0;
             self.high = 0;
         }
-        if self.low >= 2 && self.level < TOP {
+        if self.low >= 2 && self.level < top {
             self.level += 1;
             self.low = 0;
-            self.cool = 2;
+            self.cool = if self.level == SMALLER { 15 } else { 2 };
             return Move::Up;
         }
         if self.high >= 4 && self.level > 0 {
+            self.cool = if self.level == SMALLER { 15 } else { 2 };
             self.level -= 1;
             self.high = 0;
-            self.cool = 2;
             return Move::Down;
         }
         Move::Stay
@@ -148,16 +164,42 @@ pub(crate) fn frame() {
     let [_, _, _, compiling] = crate::pipeline::host_counts();
     // A window far longer than asked is a pause (loading, the menu open): not judged.
     let skip = compiling > 0 || took > WINDOW * 3;
-    let moved = state.turbo.step(fps, target, skip);
+    let top = if can_shrink() { SMALLER } else { VRS_TOP };
+    let moved = state.turbo.step(fps, target, skip, top);
     state.began = now;
     state.frames = 0;
     state.last_fps = fps;
     let level = state.turbo.level;
     drop(held);
     if moved != Move::Stay {
-        tracing::info!(fps = format!("{fps:.1}"), target, level, "Lokes Modo Turbo: {}", if moved == Move::Up { "VRS up" } else { "VRS down" });
-        crate::vrs::boost(f32::from(level));
+        let what = match (moved, level) {
+            (Move::Up, SMALLER) => "render size a step down",
+            (Move::Down, VRS_TOP) => "render size back",
+            (Move::Up, _) => "VRS up",
+            _ => "VRS down",
+        };
+        tracing::info!(fps = format!("{fps:.1}"), target, level, "Lokes Modo Turbo: {what}");
+        crate::vrs::boost(f32::from(level.min(VRS_TOP)));
+        match (moved, level) {
+            (Move::Up, SMALLER) => crate::dlss::ask_scale(SMALLER_SCALE),
+            (Move::Down, VRS_TOP) => crate::dlss::ask_scale(launched_scale()),
+            _ => {}
+        }
     }
+}
+
+/// The render size launched with, of the output's (`LARP_UPSCALER_SCALE`; performance when unset).
+fn launched_scale() -> f64 {
+    static SCALE: OnceLock<f64> = OnceLock::new();
+    *SCALE.get_or_init(|| {
+        std::env::var("LARP_UPSCALER_SCALE").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite()).unwrap_or(0.5)
+    })
+}
+
+/// Whether level [`SMALLER`] can be taken: see the module's notes.
+fn can_shrink() -> bool {
+    let drs = std::env::var("LARP_DRS").ok().and_then(|v| v.trim().parse::<f64>().ok()).is_some_and(|t| t > 0.0);
+    !drs && launched_scale() > SMALLER_SCALE + 0.01 && crate::dlss::live()
 }
 
 /// The menu's and the panel's line.
@@ -177,7 +219,8 @@ pub fn status() -> String {
             match s.turbo.level {
                 0 => "VRS as you chose",
                 1 => "VRS on",
-                _ => "VRS forte",
+                2 => "VRS forte",
+                _ => "VRS forte and the render size a step down",
             }
         ),
         _ => format!("target {target} fps"),
@@ -210,44 +253,75 @@ mod tests {
     #[test]
     fn two_short_windows_raise_it_and_the_change_shows_first() {
         let mut t = Turbo::default();
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
-        assert_eq!(t.step(20.0, 30, false), Move::Up);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Up);
         assert_eq!(t.level, 1);
         // Two windows not judged.
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
-        assert_eq!(t.step(20.0, 30, false), Move::Up);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Up);
         assert_eq!(t.level, 2);
         // The top holds.
         for _ in 0..6 {
-            assert_eq!(t.step(10.0, 30, false), Move::Stay);
+            assert_eq!(t.step(10.0, 30, false, VRS_TOP), Move::Stay);
         }
         assert_eq!(t.level, 2);
+    }
+
+    #[test]
+    fn the_render_size_step_comes_last_and_waits_30_s() {
+        let mut t = Turbo { level: VRS_TOP, ..Turbo::default() };
+        assert_eq!(t.step(20.0, 30, false, SMALLER), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, SMALLER), Move::Up);
+        assert_eq!(t.level, SMALLER);
+        // Fifteen windows not judged, however far over.
+        for _ in 0..15 {
+            assert_eq!(t.step(40.0, 30, false, SMALLER), Move::Stay);
+        }
+        for _ in 0..3 {
+            assert_eq!(t.step(40.0, 30, false, SMALLER), Move::Stay);
+        }
+        assert_eq!(t.step(40.0, 30, false, SMALLER), Move::Down);
+        assert_eq!(t.level, VRS_TOP);
+        // And fifteen again after the size came back.
+        for _ in 0..15 {
+            assert_eq!(t.step(40.0, 30, false, SMALLER), Move::Stay);
+        }
     }
 
     #[test]
     fn four_windows_with_room_lower_it() {
         let mut t = Turbo { level: 1, ..Turbo::default() };
         for _ in 0..3 {
-            assert_eq!(t.step(40.0, 30, false), Move::Stay);
+            assert_eq!(t.step(40.0, 30, false, VRS_TOP), Move::Stay);
         }
-        assert_eq!(t.step(40.0, 30, false), Move::Down);
+        assert_eq!(t.step(40.0, 30, false, VRS_TOP), Move::Down);
         assert_eq!(t.level, 0);
         for _ in 0..8 {
-            assert_eq!(t.step(40.0, 30, false), Move::Stay);
+            assert_eq!(t.step(40.0, 30, false, VRS_TOP), Move::Stay);
         }
+    }
+
+    #[test]
+    fn a_menu_or_a_load_is_not_judged() {
+        let mut t = Turbo { level: 2, ..Turbo::default() };
+        for _ in 0..10 {
+            assert_eq!(t.step(60.0, 30, false, VRS_TOP), Move::Stay);
+            assert_eq!(t.step(50.0, 30, false, VRS_TOP), Move::Stay);
+        }
+        assert_eq!(t.level, 2);
     }
 
     #[test]
     fn near_the_target_or_skipped_it_stays() {
         let mut t = Turbo::default();
         for _ in 0..10 {
-            assert_eq!(t.step(30.0, 30, false), Move::Stay);
+            assert_eq!(t.step(30.0, 30, false, VRS_TOP), Move::Stay);
         }
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
-        assert_eq!(t.step(20.0, 30, true), Move::Stay);
-        assert_eq!(t.step(20.0, 30, false), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, true, VRS_TOP), Move::Stay);
+        assert_eq!(t.step(20.0, 30, false, VRS_TOP), Move::Stay);
         assert_eq!(t.level, 0);
     }
 }

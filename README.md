@@ -14,7 +14,7 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 |---|---|---|
 | **Nitidez** | Our own anti-ghosting pass over generated frames (FSR's, and since 1.1 MVFG's at any time between two frames): trusts motion where both real frames agree, holds the ground (road, feet, wheels) inside both frames' colours | `nitidez = on` |
 | **VRS by contrast and motion** | Variable rate shading (tier 2): pixel shaders run once per 2x2 where a tile is flat or moving fast | `vrs = on` / `forte` |
-| **Modo Turbo** (1.1) | Holds a real frame rate: turns VRS up (on, then forte) while frames fall short and back down when there is room | `turbo = 30` / `40` / `60`, or F10 |
+| **Modo Turbo** (1.1) | Holds a real frame rate: turns VRS up (on, then forte), then the render size a step down (0.58 to 0.5), while frames fall short, and back when there is room; menus and loads are not judged | `turbo = 25` / `30` / `40` / `60`, or F10 |
 | **VRAM pressure guard** | Past the card's budget, streamed textures drop one level until there is room again, instead of the driver paging the title's memory out | on by default (`LARP_VRAM_PRESSURE=0` turns it off) |
 | **Faster 16-bit shader math** | f16 narrowing in 19-24 operations instead of 43, bit-identical for all 2^32 inputs | always |
 | **Dynamic resolution** | Raises the upscaler's render size when the card has room, never below the one you chose | `resolucao_dinamica = 20` (target FPS) |
