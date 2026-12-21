@@ -16,6 +16,7 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 | **VRS by contrast and motion** | Variable rate shading (tier 2): pixel shaders run once per 2x2 where a tile is flat or moving fast | `vrs = on` / `forte` |
 | **Small heaps** (1.1) | On cards under 10 GB, card memory is taken in heaps of 8 to 32 MB by piece size instead of 128 MB, so freed memory goes back to the system sooner | on under 10 GB (`LARP_SMALL_HEAPS=0`) |
 | **Early copies** (1.1) | A submission's uploads cross the bus while the CPU still prepares it, not once it is ready | on (`LARP_COPY_EARLY=0`) |
+| **MVFG side by side** (1.1) | The 2 to 5 frames generated between two real ones are worked out together, pass by pass: at 4x, 18 waits on the card instead of 52 | on (`LARP_MVFG_TOGETHER=0`) |
 | **Modo Turbo** (1.1) | Holds a real frame rate: turns VRS up (on, then forte), then the render size a step down (0.58 to 0.5), while frames fall short, and back when there is room; menus and loads are not judged | `turbo = 25` / `30` / `40` / `60`, or F10 |
 | **VRAM pressure guard** | Past the card's budget, streamed textures drop one level until there is room again, instead of the driver paging the title's memory out | on by default (`LARP_VRAM_PRESSURE=0` turns it off) |
 | **Faster 16-bit shader math** | f16 narrowing in 19-24 operations instead of 43, bit-identical for all 2^32 inputs | always |

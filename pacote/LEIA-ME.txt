@@ -39,7 +39,8 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
   Copia adiantada    (1.1) os dados do quadro atravessam o PCIe enquanto o processador prepara o
                      envio, e a placa espera menos por eles (LARP_COPY_EARLY=0 desliga)
   Geracao de quadros (1.1) frame_generation 2x a 6x: 2x pelo FSR da AMD; 3x ou mais pelo MVFG, o
-                     gerador do proprio larp (frame_generator = auto, fsr ou mvfg)
+                     gerador do proprio larp (frame_generator = auto, fsr ou mvfg), que faz os quadros
+                     lado a lado, com menos paradas da placa (LARP_MVFG_TOGETHER=0 desliga)
 
 Lokes.exe          (1.1) tambem faz backup dos saves (aba Saves, pasta backups\), guarda perfis de
                    opcoes (Opcoes > Perfis) e atualiza com um clique quando sai versao nova.

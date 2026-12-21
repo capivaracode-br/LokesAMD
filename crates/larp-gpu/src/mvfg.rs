@@ -249,9 +249,63 @@ impl Shared {
     }
 }
 
+/// What one generated frame is worked out in: the scatter's keys and the motion's levels at its time.
+struct Lane {
+    keys: ID3D12Resource,
+    levels: Vec<ID3D12Resource>,
+}
+
+/// The motion levels' sizes for inputs of `render`, the finest first.
+fn level_sizes(render: [u32; 2]) -> Vec<[u32; 2]> {
+    std::iter::successors(Some(render), |s| Some([s[0].div_ceil(2).max(1), s[1].div_ceil(2).max(1)])).take(LEVELS + 1).collect()
+}
+
+impl Lane {
+    fn make(render: [u32; 2], sizes: &[[u32; 2]]) -> Result<Lane, String> {
+        let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        let state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let keys_desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: u64::from(render[0].max(1)) * u64::from(render[1].max(1)) * 4,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_UNKNOWN,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: uav,
+            ..Default::default()
+        };
+        let keys = make_resource(&keys_desc, state, "the scatter keys")?;
+        let levels = sizes
+            .iter()
+            .map(|&s| make_resource(&texture_desc(s, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "a motion level"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Lane { keys, levels })
+    }
+}
+
+/// The time of generated frame `k` of `count`, 0 (the title's frame before) to 1 (this one), at even steps.
+fn time_of(k: usize, count: usize) -> f32 {
+    (k + 1) as f32 / (count + 1) as f32
+}
+
+/// Whether the frames generated between two of the title's are worked out side by side (`LARP_MVFG_TOGETHER=0`:
+/// one after the other).
+fn together() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_MVFG_TOGETHER").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!(on, "MVFG frame generation: the generated frames side by side, pass by pass (LARP_MVFG_TOGETHER)");
+        on
+    })
+}
+
 /// The frame before: our copies of its picture, depth and motion vectors, the part of the latter in use and their
-/// scale; `valid` once a generation has copied them.
+/// scale; `valid` once a generation has copied them. And the lanes made so far: at least one, one more for each
+/// frame generated at once ([`together`]; about 10 MB each at a render size of 1120x624).
 struct History {
+    lanes: Vec<Lane>,
     picture: ID3D12Resource,
     depth: Option<ID3D12Resource>,
     vectors: Option<ID3D12Resource>,
@@ -266,8 +320,6 @@ pub(crate) struct Context {
     format: DXGI_FORMAT,
     render: [u32; 2],
     dilated: ID3D12Resource,
-    keys: ID3D12Resource,
-    levels: Vec<ID3D12Resource>,
     level_size: Vec<[u32; 2]>,
     history: Mutex<History>,
     /// The card memory it took, in bytes.
@@ -348,29 +400,8 @@ impl Context {
         let state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         let dilated = make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion")?;
         let elements = u64::from(render[0].max(1)) * u64::from(render[1].max(1));
-        let keys_desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: elements * 4,
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: DXGI_FORMAT_UNKNOWN,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: uav,
-            ..Default::default()
-        };
-        let keys = make_resource(&keys_desc, state, "the scatter keys")?;
-        let mut levels = Vec::with_capacity(LEVELS + 1);
-        let mut level_size = Vec::with_capacity(LEVELS + 1);
-        let mut s = render;
-        for l in 0..=LEVELS {
-            if l > 0 {
-                s = [s[0].div_ceil(2).max(1), s[1].div_ceil(2).max(1)];
-            }
-            levels.push(make_resource(&texture_desc(s, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "a motion level")?);
-            level_size.push(s);
-        }
+        let level_size = level_sizes(render);
+        let lane = Lane::make(render, &level_size)?;
         let picture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "the picture before")?;
         let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 2 + elements * 4 + 4 * u64::from(size[0]) * u64::from(size[1]);
         Ok(Context {
@@ -378,10 +409,9 @@ impl Context {
             format,
             render,
             dilated,
-            keys,
-            levels,
             level_size,
             history: Mutex::new(History {
+                lanes: vec![lane],
                 picture,
                 depth: None,
                 vectors: None,
@@ -435,6 +465,20 @@ impl Context {
             return Err("no copies of the frame before".to_owned());
         };
         let show_b = !history.valid || f.reset;
+        // A lane for each frame generated at once; where one cannot be made, the lanes there are take turns.
+        if together() && !show_b {
+            while history.lanes.len() < count {
+                match Lane::make(self.render, &self.level_size) {
+                    Ok(lane) => history.lanes.push(lane),
+                    Err(e) => {
+                        static SAID: std::sync::Once = std::sync::Once::new();
+                        SAID.call_once(|| tracing::warn!("MVFG frame generation: {e}; fewer frames are generated side by side"));
+                        break;
+                    }
+                }
+            }
+        }
+        let lanes = if together() { history.lanes.len().min(count) } else { 1 };
         let nitidez = nitidez_strength();
         let mut flags = switches();
         if f.depth_inverted {
@@ -491,6 +535,7 @@ impl Context {
         };
         let mut tables = Vec::with_capacity(count);
         for k in 0..count {
+            let lane = &history.lanes[k % lanes];
             let slot = (first + k as u32) % TABLES * TABLE;
             let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: shared.cpu + ((slot + at) * shared.step) as usize };
             srv(&history.picture, f.format, cpu(0));
@@ -512,8 +557,8 @@ impl Context {
                 },
             };
             // SAFETY: a live buffer and a slot of our heap.
-            unsafe { device.CreateUnorderedAccessView(&self.keys, None::<&ID3D12Resource>, Some(&keys), cpu(7)) };
-            for (l, level) in self.levels.iter().enumerate() {
+            unsafe { device.CreateUnorderedAccessView(&lane.keys, None::<&ID3D12Resource>, Some(&keys), cpu(7)) };
+            for (l, level) in lane.levels.iter().enumerate() {
                 uav_tex(level, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(8 + l as u32));
             }
             uav_tex(&f.outputs[k], write_format(f.format), cpu(15));
@@ -532,45 +577,50 @@ impl Context {
         // resources that live at least as long as the list (the context's, kept by the caller until its lists have
         // run; the caller's inputs and pictures, likewise).
         unsafe {
-            let dispatch = |pass: usize, table: D3D12_GPU_DESCRIPTOR_HANDLE, c: &Constants, size: [u32; 2]| {
+            // One pass for the frames of `cs`, each with its table, and one wait behind them all: they write nothing
+            // another of them reads or writes (a lane and an output each; the dilated motion is only read).
+            let dispatch = |pass: usize, tables: &[D3D12_GPU_DESCRIPTOR_HANDLE], cs: &[Constants], size: [u32; 2]| {
                 list.SetPipelineState(&shared.pipelines[pass]);
-                list.SetComputeRoot32BitConstants(0, CONSTANTS, (c as *const Constants).cast(), 0);
-                list.SetComputeRootDescriptorTable(1, table);
                 let (x, y) = groups(size);
-                list.Dispatch(x, y, 1);
+                for (&table, c) in tables.iter().zip(cs) {
+                    list.SetComputeRoot32BitConstants(0, CONSTANTS, (c as *const Constants).cast(), 0);
+                    list.SetComputeRootDescriptorTable(1, table);
+                    list.Dispatch(x, y, 1);
+                }
                 list.ResourceBarrier(std::slice::from_ref(&all_uav));
             };
             list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
             list.SetComputeRootSignature(&shared.root);
             if !show_b {
-                dispatch(PREP, tables[0], &base, f.render);
+                dispatch(PREP, &tables[..1], &[base], f.render);
             }
-            for (k, &table) in tables.iter().enumerate() {
-                let mut c = base;
-                c.t = (k + 1) as f32 / (count + 1) as f32;
+            for (part, tables) in tables.chunks(lanes).enumerate() {
+                let mut cs: Vec<Constants> =
+                    (0..tables.len()).map(|k| Constants { t: time_of(part * lanes + k, count), ..base }).collect();
                 if !show_b {
-                    dispatch(CLEAR, table, &c, f.render);
-                    dispatch(KEYS, table, &c, f.render);
-                    dispatch(SCATTER, table, &c, f.render);
+                    dispatch(CLEAR, tables, &cs, f.render);
+                    dispatch(KEYS, tables, &cs, f.render);
+                    dispatch(SCATTER, tables, &cs, f.render);
                     for l in 0..LEVELS {
-                        c.level = l as u32;
-                        dispatch(DOWN, table, &c, self.level_size[l + 1]);
+                        cs.iter_mut().for_each(|c| c.level = l as u32);
+                        dispatch(DOWN, tables, &cs, self.level_size[l + 1]);
                     }
                     for l in (0..LEVELS).rev() {
-                        c.level = l as u32;
-                        dispatch(UP, table, &c, self.level_size[l]);
+                        cs.iter_mut().for_each(|c| c.level = l as u32);
+                        dispatch(UP, tables, &cs, self.level_size[l]);
                     }
-                    c.level = 0;
+                    cs.iter_mut().for_each(|c| c.level = 0);
                 }
-                dispatch(RESOLVE, table, &c, f.size);
-                // Nitidez (Lokes) over our own frame too, at its time: the same table holds what it reads (the
+                dispatch(RESOLVE, tables, &cs, f.size);
+                // Nitidez (Lokes) over our own frames too, each at its time: the same table holds what it reads (the
                 // frames before and now, this one's depth and motion) and the frame it corrects.
                 if !show_b && nitidez > 0.0 {
-                    let mut n = c;
-                    n.t = nitidez;
-                    n.level = u32::from(nitidez_debug());
-                    n.pad = c.t.to_bits();
-                    dispatch(NITIDEZ, table, &n, f.size);
+                    for c in &mut cs {
+                        c.pad = c.t.to_bits();
+                        c.t = nitidez;
+                        c.level = u32::from(nitidez_debug());
+                    }
+                    dispatch(NITIDEZ, tables, &cs, f.size);
                 }
             }
             // This frame becomes the frame before.
@@ -707,11 +757,11 @@ pub fn ask_nitidez(strength: Option<f32>) {
     }
 }
 
-/// The menu's line for Nitidez: its strength, and that it acts only on FSR's generated frames.
+/// The menu's line for Nitidez: its strength, and what it acts on.
 pub fn nitidez_status() -> String {
     match nitidez_strength() {
         s if s <= 0.0 => "off".to_owned(),
-        s => format!("strength {s:.1}: on FSR frame generation's pictures"),
+        s => format!("strength {s:.1}: on the generated pictures (FSR, MVFG)"),
     }
 }
 
@@ -943,4 +993,23 @@ pub(crate) fn vrs_map(
         list.Dispatch(render[0].div_ceil(tile), render[1].div_ceil(tile), 1);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    #[test]
+    fn the_levels_halve_and_the_times_are_even_however_the_frames_are_parted() {
+        assert_eq!(level_sizes([1120, 624]), [[1120, 624], [560, 312], [280, 156], [140, 78], [70, 39], [35, 20], [18, 10]]);
+        assert_eq!(level_sizes([1, 1]).len(), LEVELS + 1);
+        for lanes in 1..=3 {
+            let times: Vec<f32> = [0u8; 3]
+                .chunks(lanes)
+                .enumerate()
+                .flat_map(|(part, c)| (0..c.len()).map(move |k| time_of(part * lanes + k, 3)))
+                .collect();
+            assert_eq!(times, [0.25, 0.5, 0.75]);
+        }
+    }
 }
