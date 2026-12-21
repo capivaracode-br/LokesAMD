@@ -317,7 +317,7 @@
         "setting.lokes_nitidez.label": "Nitidez (Lokes)",
         "setting.lokes_record.about": "Lokes: records the next 60 seconds of frames to logs\\lokes-fps-<date>.csv and shows the average and the 1% and 0.1% lows in the log. Set to off and back to record again.",
         "setting.lokes_record.label": "Record 60 s of fps (Lokes)",
-        "setting.lokes_turbo.about": "Lokes: holds a frame rate by turning Lokes VRS up (on, then forte), then the render size a step down (0.58 to 0.5, a short pause), while the frames fall short, and back when there is room. Counts the title's frames, not frame generation's. Changes at once; the default is options.ini's turbo.",
+        "setting.lokes_turbo.about": "Lokes: holds a frame rate by turning Lokes VRS up (on, then forte) while the frames fall short and back down when there is room. Counts the title's frames, not frame generation's. Changes at once; the default is options.ini's turbo.",
         "setting.lokes_turbo.label": "Modo Turbo (Lokes)",
         "setting.lokes_vrs.about": "Lokes: shades 2x2 pixels at once where the picture is even or moves fast. 'forte' gains more and loses a little sharpness. Changes at once; the default is options.ini's vrs.",
         "setting.lokes_vrs.label": "Lokes VRS",

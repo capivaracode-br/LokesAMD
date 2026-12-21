@@ -316,7 +316,7 @@
         "setting.lokes_nitidez.label": "Nitidez (Lokes)",
         "setting.lokes_record.about": "Lokes: grava os próximos 60 segundos de quadros em logs\\lokes-fps-<data>.csv e mostra a média, o 1% e o 0,1% no log. Volte para off e de novo para gravar outra vez.",
         "setting.lokes_record.label": "Gravar 60 s de fps (Lokes)",
-        "setting.lokes_turbo.about": "Lokes: segura um fps subindo o Lokes VRS (on, depois forte) e depois baixando a resolução interna um degrau (0,58 para 0,5, uma pausinha) enquanto os quadros ficam abaixo, e voltando quando sobra. Conta os quadros do jogo, não os do frame generation. Muda na hora; o padrão é o turbo do options.ini.",
+        "setting.lokes_turbo.about": "Lokes: segura um fps subindo o Lokes VRS (on, depois forte) enquanto os quadros ficam abaixo e baixando quando sobra. Conta os quadros do jogo, não os do frame generation. Muda na hora; o padrão é o turbo do options.ini.",
         "setting.lokes_turbo.label": "Modo Turbo (Lokes)",
         "setting.lokes_vrs.about": "Lokes: pinta 2x2 pixels de uma vez onde a imagem é lisa ou se move rápido. 'forte' ganha mais e perde um pouco de nitidez. Muda na hora; o padrão é o vrs do options.ini.",
         "setting.lokes_vrs.label": "Lokes VRS",

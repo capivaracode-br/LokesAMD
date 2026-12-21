@@ -207,9 +207,6 @@ static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
-/// Since the last frame line: the bytes sent at the start of a submission's preparation ([`Host::early_send`]).
-static COPY_EARLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// What a copy on the copy queue carries (for the counts only).
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -668,7 +665,7 @@ pub(crate) fn copy_line(frames: f64) {
     copy_say!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; {:.2} MB sent early",
+         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
         h.0,
         h.1,
         o.0,
@@ -681,7 +678,6 @@ pub(crate) fn copy_line(frames: f64) {
         n(c[COPY_SIGNAL_COUNT]),
         n(waits[0]),
         n(waits[1]),
-        mb(COPY_EARLY.swap(0, Ordering::Relaxed)),
     );
 }
 
@@ -7291,52 +7287,6 @@ impl Host {
     /// Unified path (`LARP_OPT_COPY_BATCH`): drains disjoint `pieces_send`,
     /// `small_send` (non-readback), and `heapfeed` copies into a single
     /// `copy_send_refs` submission with zero per-copy COM clones and batched retirement.
-    /// At the start of submission `number`'s preparation, under the submission lock (Lokes): the buffer objects' and
-    /// taken buffers' bytes that wait already go to the copy queue and its fence is signalled behind them, so that
-    /// they cross the bus while the CPU prepares the submission (1 to 2 ms) and not once it is ready, with the card
-    /// waiting ([`Host::behind_copies`]; on an RX 7600 on PCIe 3.0 x8, 7.6 of the 7.7 submissions a frame found the
-    /// copies still under way, 1.5 to 2.5 ms a frame of the card's time). What is taken later in the preparation
-    /// goes at [`Host::small_and_heap_send`], behind these on the same queue, so the later bytes land last, as
-    /// before. The copies are of the same submission, kept until it has finished; nothing else moves.
-    /// `LARP_COPY_EARLY=0` sends them all at the end.
-    fn early_send(&self, number: u64) {
-        /// Less than this is not worth a list and a signal of its own.
-        const LEAST: u64 = 256 << 10;
-        if !crate::perf_flags::opt_copy_batch() || !crate::perf_flags::copy_early() || !crate::shadow::owned_sends_waiting() {
-            return;
-        }
-        let up = crate::shadow::owned_sends_early(number, LEAST);
-        if up.is_empty() {
-            return;
-        }
-        let copies: Vec<CopyRef<'_>> = up
-            .iter()
-            .map(|send| CopyRef {
-                class: if send.copy.uploaded() { CopyClass::Object } else { CopyClass::Taken },
-                to: &send.copy.buffer,
-                from: &send.upload,
-                offset: send.offset,
-                at: 0,
-                len: send.len,
-            })
-            .collect();
-        self.copy_send_refs(number, &copies);
-        drop(copies);
-        self.signal_copies();
-        COPY_EARLY.fetch_add(up.iter().map(|send| send.len).sum(), Ordering::Relaxed);
-        let mut bytes: usize = 0;
-        let mut uploads: Vec<ID3D12Resource> = Vec::new();
-        let mut shadows: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::with_capacity(up.len());
-        for send in up {
-            if send.own_buffer() {
-                bytes = bytes.saturating_add(send.len as usize);
-                uploads.push(send.upload);
-            }
-            shadows.push(send.copy);
-        }
-        retire_release(bytes, (uploads, shadows));
-    }
-
     fn small_and_heap_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("small_and_heap_send");
         let pieces = crate::pieces::take();
@@ -10262,7 +10212,6 @@ impl Host {
             self.order(crate::queues::GRAPHICS, after[crate::queues::COMPUTE], crate::queues::WHY_TITLE);
         }
         let floor = self.title_ordered(queue, after);
-        self.early_send(this_submission);
         crate::queues::submitted(queue);
         // A title list with a wait for earlier work (its setup lists): the
         // submission goes behind everything submitted before it on both
