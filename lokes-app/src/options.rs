@@ -31,10 +31,10 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Tecnologias Lokes",
         specs: &[
-            Spec { key: "nitidez", label: "Nitidez (anti-ghosting)", help: "Nosso anti-ghosting na geração de quadros do FSR. 'on' é o normal.", kind: Kind::Choice(&["off", "on", "0.5", "0.7", "0.9", "debug"]), default: "on" },
-            Spec { key: "nitidez_vetores", label: "Vetores da Nitidez", help: "Troque para 'invertido' só se o ghosting piorar com a Nitidez ligada.", kind: Kind::Choice(&["normal", "invertido"]), default: "normal" },
-            Spec { key: "vrs", label: "VRS (sombreamento variável)", help: "Pinta 2x2 pixels de uma vez onde a imagem é lisa ou se move rápido. 'forte' ganha mais e perde um pouco de nitidez.", kind: Kind::Choice(&["off", "on", "forte"]), default: "off" },
-            Spec { key: "turbo", label: "Modo Turbo", help: "Segura o FPS real escolhido: liga o VRS (on, depois forte) quando cai e volta quando sobra. Também no F10.", kind: Kind::Choice(&["off", "25", "30", "40", "60"]), default: "off" },
+            Spec { key: "nitidez", label: "Nitidez (anti-ghosting)", help: "Nosso anti-ghosting na geração de quadros do FSR. Ligado é o normal.", kind: Kind::Choice(&["off", "on", "0.5", "0.7", "0.9", "debug"]), default: "on" },
+            Spec { key: "nitidez_vetores", label: "Vetores da Nitidez", help: "Troque para Invertido só se o ghosting piorar com a Nitidez ligada.", kind: Kind::Choice(&["normal", "invertido"]), default: "normal" },
+            Spec { key: "vrs", label: "VRS (sombreamento variável)", help: "Pinta 2x2 pixels de uma vez onde a imagem é lisa ou se move rápido. Forte ganha mais e perde um pouco de nitidez.", kind: Kind::Choice(&["off", "on", "forte"]), default: "off" },
+            Spec { key: "turbo", label: "Modo Turbo", help: "Segura o FPS real escolhido: liga o VRS (Ligado, depois Forte) quando cai e volta quando sobra. Também no F10.", kind: Kind::Choice(&["off", "25", "30", "40", "60"]), default: "off" },
             Spec { key: "resolucao_dinamica", label: "Resolução dinâmica", help: "Sobe a resolução interna quando sobra placa. O número é o fps alvo.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
             Spec { key: "chuva", label: "Chuva no mundo aberto", help: "Correção da chuva (VODKA / Enlil / KetcappDev).", kind: Kind::Choice(ON_OFF), default: "off" },
             Spec { key: "raio_x", label: "Raio-X (diagnóstico)", help: "Mede o tempo de cada etapa da placa e do processador e grava no log. Custa um pouco de fps.", kind: Kind::Choice(ON_OFF), default: "off" },
@@ -43,13 +43,13 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Imagem",
         specs: &[
-            Spec { key: "upscaler_mode", label: "Modo do upscaler", help: "'menu' deixa o F10 do jogo decidir.", kind: Kind::Choice(&["auto", "menu", "native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"]), default: "auto" },
-            Spec { key: "frame_generation", label: "Geração de quadros", help: "'off' mede só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
-            Spec { key: "frame_generator", label: "Gerador de quadros", help: "fsr: o da AMD, só 2x. mvfg: o do larp, até 6x em qualquer placa. auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
+            Spec { key: "upscaler_mode", label: "Modo do upscaler", help: "Menu do jogo deixa o F10 decidir.", kind: Kind::Choice(&["auto", "menu", "native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"]), default: "auto" },
+            Spec { key: "frame_generation", label: "Geração de quadros", help: "Desligado mostra só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
+            Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 6x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
-            Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "'leve' é o recomendado abaixo de 10 GB de VRAM.", kind: Kind::Choice(&["auto", "leve", "menu"]), default: "auto" },
-            Spec { key: "texture_detail", label: "Detalhe de textura", help: "'1' e '2' descem níveis de textura para caber na VRAM.", kind: Kind::Choice(&["auto", "menu", "full", "1", "2"]), default: "auto" },
-            Spec { key: "resolution", label: "Resolução", help: "default, 1080p, 1440p, 4k, 936p, 720p ou LxA.", kind: Kind::Choice(&["default", "720p", "936p", "1080p", "1440p", "4k"]), default: "default" },
+            Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "Leve é o recomendado abaixo de 10 GB de VRAM.", kind: Kind::Choice(&["auto", "leve", "menu"]), default: "auto" },
+            Spec { key: "texture_detail", label: "Detalhe de textura", help: "1 e 2 descem níveis de textura para caber na VRAM.", kind: Kind::Choice(&["auto", "menu", "full", "1", "2"]), default: "auto" },
+            Spec { key: "resolution", label: "Resolução", help: "A resolução em que o jogo desenha a tela.", kind: Kind::Choice(&["default", "720p", "936p", "1080p", "1440p", "4k"]), default: "default" },
             Spec { key: "frame_rate", label: "Limite de fps", help: "O limite do jogo.", kind: Kind::Choice(&["30", "40", "60"]), default: "60" },
             Spec { key: "antilag2", label: "AMD Anti-Lag 2", help: "Menos atraso do controle (só driver AMD).", kind: Kind::Choice(ON_OFF), default: "off" },
             Spec { key: "fsr_fg_version", label: "Versão do FSR FG", help: "Tente 3.1 se a imagem com geração de quadros ficar preta.", kind: Kind::Choice(&["default", "3.1", "4.0"]), default: "default" },
@@ -70,10 +70,10 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Processador e shaders",
         specs: &[
-            Spec { key: "async_compute", label: "Async compute / gravação", help: "'6' usa 6 threads de gravação (bom em 6 núcleos).", kind: Kind::Choice(&["off", "on", "6"]), default: "off" },
-            Spec { key: "pipeline_workers", label: "Threads de pipelines", help: "default, low, medium, high, max ou um número.", kind: Kind::Choice(&["default", "low", "medium", "high", "max"]), default: "default" },
-            Spec { key: "wave_lanes", label: "Wave lanes", help: "default, 32 ou 64.", kind: Kind::Choice(&["default", "32", "64"]), default: "default" },
-            Spec { key: "coherent_views", label: "Views coerentes", help: "off: compila mais rápido na AMD; on: corrige bocas de NPC.", kind: Kind::Choice(&["off", "on", "default"]), default: "off" },
+            Spec { key: "async_compute", label: "Async compute / gravação", help: "6 usa 6 threads de gravação (bom em 6 núcleos).", kind: Kind::Choice(&["off", "on", "6"]), default: "off" },
+            Spec { key: "pipeline_workers", label: "Threads de pipelines", help: "Quantas threads montam os pipelines.", kind: Kind::Choice(&["default", "low", "medium", "high", "max"]), default: "default" },
+            Spec { key: "wave_lanes", label: "Wave lanes", help: "O tamanho de onda dos shaders. Padrão deixa a placa escolher.", kind: Kind::Choice(&["default", "32", "64"]), default: "default" },
+            Spec { key: "coherent_views", label: "Views coerentes", help: "Desligado compila mais rápido na AMD; Ligado corrige bocas de NPC.", kind: Kind::Choice(&["off", "on", "default"]), default: "off" },
         ],
     },
     Group {
@@ -113,6 +113,37 @@ pub const PRESETS: &[Preset] = &[
         values: &[("upscaler_mode", "quality"), ("vrs", "off"), ("perfil_grafico", "menu"), ("texture_detail", "auto")],
     },
 ];
+
+/// A value as the page shows it ("ultra_quality": "Ultra qualidade"); the file keeps the word itself.
+pub fn shown(value: &str) -> String {
+    let name = match value {
+        "off" => "Desligado",
+        "on" => "Ligado",
+        "auto" => "Auto",
+        "menu" => "Menu do jogo",
+        "default" => "Padrão",
+        "native" => "Nativo",
+        "ultra_quality" => "Ultra qualidade",
+        "quality" => "Qualidade",
+        "balanced" => "Equilibrado",
+        "performance" => "Desempenho",
+        "ultra_performance" => "Ultra desempenho",
+        "low" => "Baixo",
+        "medium" => "Médio",
+        "high" => "Alto",
+        "max" => "Máx",
+        "full" => "Cheio",
+        "fsr" => "FSR",
+        "mvfg" => "MVFG",
+        "forte" => "Forte",
+        "leve" => "Leve",
+        "normal" => "Normal",
+        "invertido" => "Invertido",
+        "debug" => "Debug",
+        other => other,
+    };
+    name.to_owned()
+}
 
 pub fn spec(key: &str) -> Option<&'static Spec> {
     GROUPS.iter().flat_map(|g| g.specs.iter()).find(|s| s.key == key)

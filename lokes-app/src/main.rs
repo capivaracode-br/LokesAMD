@@ -45,6 +45,8 @@ struct App {
     series_s: bool,
     intro: bool,
     // Opções
+    /// The tab open: 0 the presets and profiles, then options::GROUPS.
+    tab: usize,
     ini: Option<options::Ini>,
     edits: Vec<(String, String)>,
     // Benchmark
@@ -57,6 +59,10 @@ struct App {
     // Jogar's steps
     game_dir: Option<String>,
     cache_bytes: u64,
+    /// When the message on screen came up.
+    message_at: Option<(String, Instant)>,
+    /// The scenery behind the window.
+    art: Option<egui::TextureHandle>,
     /// The logo, for the sidebar.
     logo: Option<egui::TextureHandle>,
     /// This PC and the newest release, as the background lookups find them.
@@ -104,6 +110,7 @@ impl App {
             last_exit: None,
             series_s: true,
             intro: false,
+            tab: 0,
             ini: None,
             edits: Vec::new(),
             runs: Vec::new(),
@@ -125,13 +132,19 @@ impl App {
             confirm_restore: None,
             confirm_update: false,
             closing: false,
+            message_at: None,
+            art: scenery(&cc.egui_ctx),
             logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
                 let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
                 cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
             }),
         };
         // LOKES_PAGE=opcoes|benchmark|logs|saves: open on that page (for a shortcut of its own).
-        app.page = match std::env::var("LOKES_PAGE").unwrap_or_default().as_str() {
+        // "opcoes:2" opens the third tab.
+        let page = std::env::var("LOKES_PAGE").unwrap_or_default();
+        let (page, tab) = page.split_once(':').unwrap_or((&page, ""));
+        app.tab = tab.parse::<usize>().unwrap_or(0).min(options::GROUPS.len());
+        app.page = match page {
             "opcoes" => Page::Opcoes,
             "benchmark" => Page::Benchmark,
             "logs" => Page::Logs,
@@ -360,314 +373,272 @@ impl App {
         }
     }
 
-        // ---- pages ----
+    // ---- pages ----
 
-    /// The bar on the left: the logo, the pages, the city at its foot, the version.
+    /// The bar on the left: the logo, the pages, what is running, the version.
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let full = ui.max_rect();
-        // The art first, behind everything, over the bottom third.
-        let art = Rect::from_min_max(Pos2::new(full.left() - 16.0, full.bottom() - 330.0), Pos2::new(full.right() + 16.0, full.bottom() - 110.0));
-        sidebar_art(&ui.painter().with_clip_rect(art), art);
-        let below = Rect::from_min_max(Pos2::new(art.left(), art.bottom()), Pos2::new(art.right(), full.bottom() + 18.0));
-        ui.painter().rect_filled(below, 0.0, Color32::from_rgb(0x16, 0x06, 0x22));
         // The window moves by its sidebar's top too.
         let drag = ui.interact(Rect::from_min_size(full.min - Vec2::new(16.0, 18.0), Vec2::new(full.width() + 32.0, 110.0)), egui::Id::new("drag-side"), Sense::click_and_drag());
         if drag.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         // The logo: the L mark, the name beside it, and a pink tag under the name.
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 72.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 68.0), Sense::hover());
         let p = ui.painter();
-        let mark = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 4.0), Vec2::splat(64.0));
+        let mark = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 3.0), Vec2::splat(60.0));
         if let Some(logo) = &self.logo {
-            p.image(logo.id(), mark, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            egui::Image::new((logo.id(), mark.size())).corner_radius(CornerRadius::same(14)).paint_at(ui, mark);
         }
-        let g = p.layout_no_wrap("LOKES".into(), bold(32.0), Color32::WHITE);
-        let at = Pos2::new(mark.right() + 10.0, rect.top() + 2.0);
-        p.galley(at + Vec2::new(2.0, 2.0), g.clone(), PINK.gamma_multiply(0.6));
-        p.galley(at, g.clone(), Color32::WHITE);
-        let tag = Rect::from_min_size(Pos2::new(at.x, at.y + g.size().y + 2.0), Vec2::new(118.0, 22.0));
-        let skew = 5.0;
-        p.add(egui::Shape::convex_polygon(
-            vec![tag.left_top() + Vec2::new(skew, 0.0), tag.right_top() + Vec2::new(skew, 0.0), tag.right_bottom(), tag.left_bottom()],
-            PINK,
-            Stroke::new(2.0_f32, BG),
-        ));
-        p.text(tag.center() + Vec2::new(skew / 2.0, 0.0), egui::Align2::CENTER_CENTER, "AMD EDITION", bold(12.5), Color32::WHITE);
-        ui.add_space(22.0);
-        for (page, icon, name) in [
-            (Some(Page::Jogar), "▶", "Jogar"),
-            (Some(Page::Opcoes), "⚙", "Opções"),
-            (Some(Page::Saves), "💾", "Saves"),
-            (Some(Page::Benchmark), "⏱", "Benchmark"),
-            (Some(Page::Logs), "☰", "Logs"),
-        ] {
-            let selected = page == Some(self.page);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
-            let hover = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() && !selected);
+        let g = p.layout_no_wrap("LOKES".into(), bold(29.0), Color32::WHITE);
+        let at = Pos2::new(mark.right() + 13.0, mark.top() - 1.0);
+        let below = at.y + g.size().y;
+        p.galley(at, g, Color32::WHITE);
+        let tag = Rect::from_min_size(Pos2::new(at.x, below + 2.0), Vec2::new(100.0, 20.0));
+        rounded_gradient(p, tag, 6.0, PINK, ORANGE);
+        p.text(tag.center(), egui::Align2::CENTER_CENTER, "AMD EDITION", bold(11.5), Color32::WHITE);
+        ui.add_space(24.0);
+        let pages = [
+            (Page::Jogar, Icon::Play, "Jogar"),
+            (Page::Opcoes, Icon::Sliders, "Opções"),
+            (Page::Saves, Icon::Disk, "Saves"),
+            (Page::Benchmark, Icon::Timer, "Benchmark"),
+            (Page::Logs, Icon::Chart, "Logs"),
+        ];
+        // The light behind the open page slides from one to the other.
+        let (step, height) = (52.0, 46.0);
+        let top = ui.cursor().top();
+        let place = pages.iter().position(|(page, ..)| *page == self.page).unwrap_or(0) as f32;
+        let y = top + ui.ctx().animate_value_with_time(egui::Id::new("nav-light"), place, 0.16) * step;
+        let light = Rect::from_min_size(Pos2::new(ui.max_rect().left(), y), Vec2::new(ui.available_width(), height));
+        ui.painter().rect_filled(light, 12.0, PINK.gamma_multiply(0.20));
+        ui.painter().rect_filled(Rect::from_min_size(light.min + Vec2::new(0.0, 12.0), Vec2::new(3.5, height - 24.0)), 2.0, PINK);
+        ui.spacing_mut().item_spacing.y = step - height;
+        for (page, ic, name) in pages {
+            let selected = page == self.page;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+            let hover = ui.ctx().animate_bool_responsive(resp.id, (resp.hovered() || resp.has_focus()) && !selected);
             let p = ui.painter();
-            if selected {
-                p.rect_filled(rect, 10.0, PINK.gamma_multiply(0.18));
-                p.rect_stroke(rect, 10.0, Stroke::new(1.5_f32, PINK), egui::StrokeKind::Inside);
-            } else if hover > 0.0 {
-                p.rect_filled(rect, 10.0, CARD.gamma_multiply(hover));
+            if hover > 0.0 {
+                p.rect_filled(rect, 12.0, Color32::WHITE.gamma_multiply(0.06 * hover));
             }
-            let color = if selected { PINK } else if resp.hovered() { TEXT } else { DIM };
-            p.text(rect.left_center() + Vec2::new(22.0, 0.0), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(18.0), color);
-            p.text(rect.left_center() + Vec2::new(46.0, 0.0), egui::Align2::LEFT_CENTER, name, semi(16.0), if selected { Color32::WHITE } else { color });
-            if page == Some(Page::Opcoes) && !self.edits.is_empty() {
-                let c = rect.right_center() - Vec2::new(18.0, 0.0);
-                p.circle_filled(c, 9.0, PINK);
-                p.text(c, egui::Align2::CENTER_CENTER, self.edits.len().to_string(), bold(11.0), Color32::WHITE);
+            let color = if selected { Color32::WHITE } else { lerp(DIM, TEXT, hover) };
+            icon(p, ic, Pos2::new(rect.left() + 26.0, rect.center().y), 18.0, if selected { PINK } else { color });
+            p.text(Pos2::new(rect.left() + 50.0, rect.center().y), egui::Align2::LEFT_CENTER, name, semi(15.5), color);
+            // A dot: options changed and not saved yet.
+            if page == Page::Opcoes && !self.edits.is_empty() {
+                p.circle_filled(Pos2::new(rect.right() - 18.0, rect.center().y), 4.0, ORANGE);
             }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                match page {
-                    Some(page) => self.page = page,
-                    None => open(&self.root.join("data").join("7952987A").join("saves")),
-                }
+                self.page = page;
             }
-            ui.add_space(4.0);
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            // Bottom up: the version, then what is running, then the GitHub card.
-            let small = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(0x0d, 0x07, 0x18, 225))
-                    .stroke(Stroke::new(1.0_f32, LINE))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(12, 9))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| add(ui));
-                    })
-                    .response
-            };
+            // Bottom up: the version, the GitHub page, then what is running.
+            ui.spacing_mut().item_spacing.y = 8.0;
             let (update, zip) = {
                 let found = self.found.lock().unwrap();
                 (found.update.clone(), found.update_zip.clone())
             };
-            let confirm = self.confirm_update;
-            let resp = small(ui, &mut |ui| match &update {
+            match &update {
                 Some(tag) => {
-                    ui.label(strong(if confirm { "Clique de novo".to_owned() } else { format!("{tag} disponível") }, 13.5, PINK));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(text(if zip.is_some() { "Atualizar" } else { "Baixar" }, 12.5, PINK));
-                    });
+                    let label = if self.confirm_update { "Confirmar".to_owned() } else { format!("{} {tag}", if zip.is_some() { "Atualizar" } else { "Baixar" }) };
+                    if big_button(ui, None, &label, Vec2::new(ui.available_width(), 40.0), true) {
+                        match &zip {
+                            Some(zip) if self.confirm_update => self.update_now(tag, zip),
+                            Some(_) => {
+                                self.confirm_update = true;
+                                self.message = Some((
+                                    format!("Atualizar para {tag}: o Lokes fecha, baixa e instala sozinho, e abre de novo. Saves, cache, logs e options.ini ficam. Clique em Confirmar."),
+                                    false,
+                                ));
+                            }
+                            None => open(Path::new(system::RELEASES)),
+                        }
+                    }
                 }
                 None => {
-                    ui.label(strong(concat!("v", env!("CARGO_PKG_VERSION")), 13.5, TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(text("Créditos", 12.5, DIM));
-                    });
-                }
-            });
-            if resp.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                if let (Some(tag), Some(zip)) = (&update, &zip) {
-                    if self.confirm_update {
-                        self.update_now(tag, zip);
-                    } else {
-                        self.confirm_update = true;
-                        self.message = Some((
-                            format!("Atualizar para {tag}: o Lokes fecha, baixa e instala sozinho, e abre de novo. Saves, cache, logs e options.ini ficam. Clique de novo no cartão para confirmar."),
-                            false,
-                        ));
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+                    let link = |x: f32, align: egui::Align2, label: &str| {
+                        let g = ui.painter().layout_no_wrap(label.to_owned(), semi(13.0), DIM);
+                        let r = align.anchor_size(Pos2::new(x, rect.center().y), g.size());
+                        let resp = ui.interact(r.expand(5.0), egui::Id::new(("foot", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().galley_with_override_text_color(r.min, g, if resp.hovered() || resp.has_focus() { TEXT } else { DIM });
+                        resp.clicked()
+                    };
+                    if link(rect.left() + 8.0, egui::Align2::LEFT_CENTER, "GitHub") {
+                        open(Path::new(system::RELEASES));
                     }
-                } else if update.is_some() {
-                    open(Path::new(system::RELEASES));
-                } else {
-                    open(&self.root.join("CREDITOS.txt"));
+                    if link(rect.center().x + 2.0, egui::Align2::CENTER_CENTER, "Créditos") {
+                        open(&self.root.join("CREDITOS.txt"));
+                    }
+                    ui.painter().text(Pos2::new(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, concat!("v", env!("CARGO_PKG_VERSION")), semi(13.0), DIM);
                 }
             }
-            ui.add_space(6.0);
-            let running = self.running.as_ref().map(|r| (r.what, r.since.elapsed().as_secs()));
-            let time = ui.input(|i| i.time);
-            let resp = small(ui, &mut |ui| {
-                let (dot, _) = ui.allocate_exact_size(Vec2::new(26.0, 30.0), Sense::hover());
-                match running {
-                    Some((what, secs)) => {
-                        let pulse = (time * 3.0).sin() as f32 * 0.3 + 0.7;
-                        ui.painter().circle_filled(dot.center(), 5.0, GOOD.gamma_multiply(pulse));
-                        ui.vertical(|ui| {
-                            ui.label(strong(format!("{what} rodando"), 13.5, GOOD));
-                            ui.label(text(format!("{}:{:02} min", secs / 60, secs % 60), 11.5, DIM));
-                        });
-                    }
-                    None => {
-                        ui.painter().text(dot.center(), egui::Align2::CENTER_CENTER, "⌥", bold(18.0), TEXT);
-                        ui.vertical(|ui| {
-                            ui.label(strong("GitHub", 13.5, TEXT));
-                            ui.label(text("Código e novas versões", 11.5, DIM));
-                        });
-                    }
-                }
-            });
-            if running.is_none() && resp.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                open(Path::new(system::RELEASES));
+            if let Some((what, secs)) = self.running.as_ref().map(|r| (r.what, r.since.elapsed().as_secs())) {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, 12.0, GOOD.gamma_multiply(0.12));
+                p.rect_stroke(rect, 12.0, Stroke::new(1.0_f32, GOOD.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+                p.circle_filled(Pos2::new(rect.left() + 20.0, rect.center().y), 4.5, GOOD);
+                p.text(Pos2::new(rect.left() + 38.0, rect.top() + 17.0), egui::Align2::LEFT_CENTER, format!("{what} rodando"), semi(13.5), TEXT);
+                p.text(Pos2::new(rect.left() + 38.0, rect.top() + 35.0), egui::Align2::LEFT_CENTER, format!("{}:{:02}", secs / 60, secs % 60), egui::FontId::proportional(12.5), DIM);
             }
         });
     }
 
-    /// The page's title, the line under it, and the last message as a banner.
-    fn title(&mut self, ui: &mut egui::Ui, title: &str, sub: &str) {
-        ui.label(heading(title, 40.0, Color32::WHITE));
-        ui.label(text(sub, 16.0, DIM));
-        if let Some((msg, bad)) = self.message.clone() {
-            ui.add_space(10.0);
-            let color = if bad { BAD } else { CYAN };
-            let mut close = false;
-            egui::Frame::default()
-                .fill(color.gamma_multiply(0.12))
-                .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.5)))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(14, 9))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        info_icon(ui, color);
-                        ui.add(egui::Label::new(text(msg, 14.0, TEXT)).wrap());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(text("✕", 13.0, DIM)).frame(false)).clicked() {
-                                close = true;
-                            }
-                        });
-                    });
-                });
-            if close {
-                self.message = None;
-            }
-        }
+    /// The page's title and the line under it.
+    fn title(ui: &mut egui::Ui, title: &str, sub: &str) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(heading(title, 38.0, Color32::WHITE));
+        ui.label(text(sub, 15.5, DIM));
+        ui.spacing_mut().item_spacing.y = 8.0;
         ui.add_space(16.0);
     }
 
-    /// A setting's row: its name and help on the left, its control on the right.
-    fn row(ui: &mut egui::Ui, name: &str, changed: bool, help: &str, control: impl FnOnce(&mut egui::Ui)) {
-        let width = ui.available_width();
-        let right = 330.0_f32.min(width * 0.45);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.allocate_ui_with_layout(Vec2::new(width - right, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(width - right);
-                ui.spacing_mut().item_spacing.x = 10.0;
+    /// The last message, floating at the top right: a good one leaves by itself, an error stays until closed.
+    fn toast(&mut self, ctx: &egui::Context) {
+        let Some((msg, bad)) = self.message.clone() else {
+            self.message_at = None;
+            return;
+        };
+        if self.message_at.as_ref().is_none_or(|(m, _)| *m != msg) {
+            self.message_at = Some((msg.clone(), Instant::now()));
+        }
+        let age = self.message_at.as_ref().map_or(Duration::ZERO, |(_, t)| t.elapsed());
+        // Long enough to be read.
+        let life = Duration::from_millis(4000 + msg.chars().count() as u64 * 60);
+        if !bad && age > life {
+            self.message = None;
+            return;
+        }
+        if !bad {
+            ctx.request_repaint_after(life - age.min(life) + Duration::from_millis(20));
+        }
+        let color = if bad { BAD } else { GOOD };
+        let mut close = false;
+        egui::Area::new(egui::Id::new("toast")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 48.0)).show(ctx, |ui| {
+            let frame = egui::Frame::default()
+                .fill(CARD)
+                .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.6)))
+                .corner_radius(CornerRadius::same(12))
+                .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(150) })
+                .inner_margin(Margin::symmetric(16, 12));
+            frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(strong(name, 15.0, TEXT));
-                    if changed {
-                        chip(ui, "mudou", PINK);
-                    }
+                    info_icon(ui, color);
+                    ui.scope(|ui| {
+                        ui.set_max_width(330.0);
+                        ui.add(egui::Label::new(text(&msg, 13.5, TEXT)).wrap());
+                    });
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    icon(ui.painter(), Icon::Close, r.center(), 14.0, if resp.hovered() { TEXT } else { DIM });
+                    close = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                 });
-                if !help.is_empty() {
-                    ui.add(egui::Label::new(text(help, 12.5, DIM)).wrap());
-                }
-            });
-            ui.allocate_ui_with_layout(Vec2::new(right, 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.set_width(right);
-                ui.spacing_mut().item_spacing.x = 10.0;
-                control(ui);
             });
         });
+        if close {
+            self.message = None;
+        }
+    }
+
+    /// A line of a card: `lead` wide free on the left (its rect is returned), name and help, and its control,
+    /// centred, in the `right` pixels on the right.
+    fn row(ui: &mut egui::Ui, lead: f32, right: f32, name: &str, changed: bool, help: &str, control: impl FnOnce(&mut egui::Ui)) -> Rect {
+        let width = ui.available_width();
+        let room = (width - lead - right - 14.0).max(80.0);
+        let title = ui.painter().layout(name.to_owned(), semi(15.0), TEXT, room);
+        let sub = (!help.is_empty()).then(|| ui.painter().layout(help.to_owned(), egui::FontId::proportional(13.0), DIM, room));
+        let words = title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, words.max(40.0)), Sense::hover());
+        let at = Pos2::new(rect.left() + lead, rect.center().y - words / 2.0);
+        let end = title.size();
+        ui.painter().galley(at, title, TEXT);
+        if changed {
+            ui.painter().circle_filled(Pos2::new(at.x + end.x + 11.0, at.y + end.y / 2.0 + 1.0), 4.0, ORANGE);
+        }
+        if let Some(sub) = sub {
+            ui.painter().galley(at + Vec2::new(0.0, end.y + 3.0), sub, DIM);
+        }
+        let side = Rect::from_min_max(Pos2::new(rect.right() - right, rect.top()), rect.max);
+        control(&mut ui.new_child(egui::UiBuilder::new().max_rect(side).layout(egui::Layout::right_to_left(egui::Align::Center))));
+        rect
     }
 
     /// One of Jogar's steps: badge, title and line under it, and the control on the right.
-    fn step(ui: &mut egui::Ui, n: usize, done: bool, next: bool, title: &str, sub: &str, control: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::default()
-            .fill(if next { Color32::from_rgba_unmultiplied(0x2a, 0x14, 0x40, 230) } else { glass() })
-            .stroke(Stroke::new(1.0_f32, if next { PINK.gamma_multiply(0.45) } else { LINE }))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(16, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    step_badge(ui, n, done, next);
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.label(strong(title, 16.0, TEXT));
-                        ui.label(text(sub, 13.0, DIM));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-                });
-            });
-        ui.add_space(8.0);
+    #[allow(clippy::too_many_arguments)]
+    fn step(ui: &mut egui::Ui, ic: Icon, done: bool, next: bool, title: &str, sub: &str, right: f32, control: impl FnOnce(&mut egui::Ui)) {
+        let rect = App::row(ui, 58.0, right, title, false, sub, control);
+        step_badge(ui.painter(), Rect::from_center_size(Pos2::new(rect.left() + 21.0, rect.center().y), Vec2::splat(42.0)), ic, done, next);
     }
 
     fn page_jogar(&mut self, ui: &mut egui::Ui) {
         let found = self.game_dir.is_some();
         let preset = options::PRESETS.iter().find(|p| p.values.iter().all(|(k, v)| self.value(k) == *v)).map(|p| p.name);
-        let shaders = self.cache_bytes > 512 * 1024 * 1024;
-        // 1: the folder
-        if found {
-            let dir = self.game_dir.clone().unwrap_or_default();
-            App::step(ui, 1, true, false, "Jogo encontrado", &dir, |ui| {
-                if ui.add_enabled(!self.picking, egui::Button::new("Trocar pasta")).clicked() {
-                    self.pick_folder();
-                }
-            });
-        } else {
-            App::step(ui, 1, false, true, "Escolha a pasta do jogo", "A pasta onde o jogo está, a que tem o game_scarlett_master.exe.", |ui| {
-                if outline_button(ui, if self.picking { "Escolhendo…" } else { "Selecionar pasta" }) {
-                    self.pick_folder();
-                }
-            });
-        }
-        // 2: the console
-        let console = if self.series_s { "Series S" } else { "Series X" };
-        App::step(ui, 2, found, false, &format!("Console: Xbox {console}"), if self.series_s { "Recomendado em placas de 8 GB." } else { "Pede 12 GB de VRAM ou mais." }, |ui| {
-            let mut v = console.to_owned();
-            if pills(ui, &["Series X", "Series S"], &mut v, |c| c.to_owned()) {
-                self.series_s = v == "Series S";
-            }
-        });
-        // 3: the options, and what Lokes recommends for this PC
+        let shaders = self.cache_bytes > SHADERS_READY;
         let rec = self.recommended();
         let on_rec = rec.as_ref().is_some_and(|(_, r)| self.is_recommended(r));
-        let sub = match (&rec, preset) {
-            (Some(_), _) if on_rec => "Recomendado pro teu PC".to_owned(),
-            (Some((_, r)), Some(name)) => format!("Predefinição {name} · recomendado pro teu PC: {}", r.preset),
-            (Some((_, r)), None) => format!("Personalizado · recomendado pro teu PC: {}", r.preset),
-            (None, Some(name)) => format!("Predefinição {name}"),
-            (None, None) => "Personalizado".to_owned(),
-        };
-        let sub = if self.edits.is_empty() { sub } else { format!("{sub} · {} mudança(s) a salvar", self.edits.len()) };
-        App::step(ui, 3, found, false, "Suas configurações", &sub, |ui| {
-            if ui.button("Revisar").clicked() {
-                self.page = Page::Opcoes;
-            }
-            if let Some((_, r)) = &rec {
-                if !on_rec && outline_button(ui, "Aplicar recomendado") {
-                    self.apply_recommended(r);
+        card(ui, |ui| {
+            // The folder
+            let dir = self.game_dir.clone().unwrap_or_default();
+            let (name, sub) = if found { ("Jogo encontrado", dir.as_str()) } else { ("Escolha a pasta do jogo", "A que tem o game_scarlett_master.exe.") };
+            App::step(ui, Icon::Folder, found, !found, name, sub, 160.0, |ui| {
+                let clicked = if found { quiet_button(ui, None, "Trocar pasta") } else { outline_button(ui, if self.picking { "Escolhendo…" } else { "Selecionar pasta" }) };
+                if clicked {
+                    self.pick_folder();
                 }
-            }
-        });
-        // 4: the shaders
-        let (title, sub) = if shaders {
-            ("Shaders prontos", format!("{:.1} GB no cache: os próximos inícios são rápidos.", self.cache_bytes as f64 / (1u64 << 30) as f64))
-        } else {
-            ("Prepare os shaders", "Na primeira vez o jogo traduz todos (20 a 60 min). Deixe rodar.".to_owned())
-        };
-        App::step(ui, 4, shaders, found && !shaders, title, &sub, |_| {});
-        // The tip.
-        egui::Frame::default()
-            .fill(glass())
-            .stroke(Stroke::new(1.0_f32, LINE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(16, 11))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    info_icon(ui, CYAN);
-                    ui.label(text("Com o Smart Access Memory ligado na BIOS, a Ponte põe o heap gráfico direto na memória da placa.", 13.5, TEXT));
-                });
             });
-        // The play button at the bottom right, the intro switch beside it.
-        let room = ui.available_height() - 70.0;
-        if room > 0.0 {
-            ui.add_space(room);
-        } else {
-            ui.add_space(16.0);
+            divider(ui);
+            // The console
+            let console = if self.series_s { "Series S" } else { "Series X" };
+            let sub = if self.series_s { "Recomendado em placas de 8 GB." } else { "Pede 12 GB de VRAM ou mais." };
+            App::step(ui, Icon::Console, found, false, &format!("Xbox {console}"), sub, 180.0, |ui| {
+                let mut v = console.to_owned();
+                if pills(ui, &["Series S", "Series X"], &mut v, |c| c.to_owned()) {
+                    self.series_s = v == "Series S";
+                }
+            });
+            divider(ui);
+            // The options, and what Lokes recommends for this PC
+            let sub = match (&rec, preset) {
+                (Some(_), _) if on_rec => "Recomendado pro teu PC".to_owned(),
+                (Some((_, r)), Some(name)) => format!("{name} · recomendado: {}", r.preset),
+                (Some((_, r)), None) => format!("Personalizado · recomendado: {}", r.preset),
+                (None, Some(name)) => format!("Predefinição {name}"),
+                (None, None) => "Personalizado".to_owned(),
+            };
+            let sub = if self.edits.is_empty() { sub } else { format!("{sub} · {} mudança(s) a salvar", self.edits.len()) };
+            let offer = rec.as_ref().filter(|_| !on_rec);
+            App::step(ui, Icon::Sliders, found, false, "Suas configurações", &sub, if offer.is_some() { 280.0 } else { 100.0 }, |ui| {
+                if quiet_button(ui, None, "Revisar") {
+                    self.page = Page::Opcoes;
+                }
+                if let Some((_, r)) = offer {
+                    if outline_button(ui, "Aplicar recomendado") {
+                        self.apply_recommended(r);
+                    }
+                }
+            });
+            divider(ui);
+            // The shaders
+            let (name, sub) = if shaders {
+                ("Shaders prontos", format!("{} no cache: os próximos inícios são rápidos.", human_bytes(self.cache_bytes)))
+            } else {
+                ("Prepare os shaders", "Na primeira vez o jogo traduz todos (20 a 60 min). Deixe rodar.".to_owned())
+            };
+            App::step(ui, Icon::Chip, shaders, found && !shaders, name, &sub, 0.0, |_| {});
+        });
+        // The last session, where the window has room for it.
+        if ui.available_height() > 186.0 {
+            ui.add_space(6.0);
+            self.last_session(ui);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // The play button, the intro switch beside it.
+        ui.add_space((ui.available_height() - 72.0).clamp(10.0, 22.0));
+        ui.horizontal(|ui| {
             let busy = self.running.is_some();
-            let label = if busy { "Rodando…" } else { "▶   Jogar" };
-            if big_button(ui, label, 230.0, 58.0, found && !busy) {
+            if big_button(ui, Some(Icon::Play), if busy { "Rodando…" } else { "Jogar" }, Vec2::new(250.0, 62.0), found && !busy) {
                 let mut args = Vec::new();
                 if self.series_s {
                     args.push("-SeriesS");
@@ -677,38 +648,61 @@ impl App {
                 }
                 self.launch("Jogo", &args);
             }
-            ui.add_space(18.0);
-            ui.label(text("Vídeo de abertura", 14.0, DIM));
+            ui.add_space(14.0);
             switch(ui, &mut self.intro);
+            ui.label(text("Vídeo de abertura", 14.0, TEXT));
         });
     }
 
-    /// The bar over the options: what changed, and save or undo.
+    /// The last session in a line: its fps, its worst stretch, its hitches and a small curve; a click opens Logs.
+    fn last_session(&mut self, ui: &mut egui::Ui) {
+        let Some(log) = &self.log else { return };
+        let Some((avg, low, _)) = log.fps_stats() else { return };
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 88.0), Sense::click());
+        let t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || resp.has_focus());
+        let p = ui.painter();
+        p.rect_filled(rect, 14.0, glass());
+        p.rect_stroke(rect, 14.0, Stroke::new(1.0_f32, lerp(LINE, PURPLE, t)), egui::StrokeKind::Inside);
+        let mut x = rect.left() + 20.0;
+        let title = if self.log_name == "play.log" { "última sessão, fps médio" } else { "sessão anterior, fps médio" };
+        for (name, value, color) in [
+            (title, format!("{avg:.1}"), TEXT),
+            ("pior trecho", format!("{low:.1}"), TEXT),
+            ("travadas", log.hitches.len().to_string(), TEXT),
+        ] {
+            let g = p.layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.5), DIM);
+            let w = g.size().x;
+            p.galley(Pos2::new(x, rect.top() + 16.0), g, DIM);
+            p.text(Pos2::new(x, rect.top() + 35.0), egui::Align2::LEFT_TOP, value, bold(26.0), color);
+            x += w + 26.0;
+        }
+        let area = Rect::from_min_max(Pos2::new(x + 4.0, rect.top() + 18.0), rect.max - Vec2::new(20.0, 18.0));
+        if area.width() > 60.0 {
+            spark(p, area, log);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.page = Page::Logs;
+        }
+    }
+
+    /// The bar over the page's foot while options are changed: save or undo.
     fn options_bar(&mut self, ui: &mut egui::Ui) {
         let n = self.edits.len();
         egui::Frame::default()
-            .fill(if n > 0 { PINK.gamma_multiply(0.10) } else { CARD })
-            .stroke(Stroke::new(1.0_f32, if n > 0 { PINK.gamma_multiply(0.5) } else { LINE }))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(16, 10))
+            .fill(Color32::from_rgb(0x33, 0x14, 0x3c))
+            .stroke(Stroke::new(1.0_f32, PINK.gamma_multiply(0.6)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::symmetric(18, 10))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    if n > 0 {
-                        ui.label(strong(format!("{n} mudança(s) não salva(s)"), 14.5, PINK));
-                    } else {
-                        ui.label(text("Tudo salvo no options.ini", 14.0, DIM));
-                    }
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_height(38.0);
+                    ui.label(strong(if n == 1 { "1 mudança não salva".to_owned() } else { format!("{n} mudanças não salvas") }, 14.5, TEXT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let save = egui::Button::new(strong("Salvar", 14.5, Color32::WHITE)).fill(PINK).corner_radius(CornerRadius::same(8));
-                        if ui.add_enabled(n > 0, save).clicked() {
+                        if big_button(ui, None, "Salvar", Vec2::new(110.0, 38.0), true) {
                             self.save_options();
                         }
-                        if ui.add_enabled(n > 0, egui::Button::new("Desfazer")).clicked() {
+                        if quiet_button(ui, None, "Desfazer") {
                             self.edits.clear();
-                        }
-                        if ui.button("↻ Recarregar").clicked() {
-                            self.reload_options();
                         }
                     });
                 });
@@ -716,135 +710,167 @@ impl App {
     }
 
     fn page_opcoes(&mut self, ui: &mut egui::Ui) {
-        self.options_bar(ui);
-        ui.add_space(10.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 10.0);
-            // The presets as three cards; the one the options match now is lit.
-            let current = options::PRESETS.iter().position(|p| p.values.iter().all(|(k, v)| self.value(k) == *v));
-            if let Some((pc, r)) = self.recommended() {
-                section(ui, "Recomendado pro teu PC");
-                let on = self.is_recommended(&r);
-                card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(strong(&pc.gpu, 16.0, TEXT));
-                            ui.label(text(
-                                format!("{:.0} GB de VRAM · {} GB de RAM · {} threads", pc.vram_mb as f64 / 1024.0, pc.ram_gb, pc.threads),
-                                13.0,
-                                DIM,
-                            ));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if on {
-                                chip(ui, "EM USO", GOOD);
-                            } else if outline_button(ui, &format!("Aplicar: {} + {}", r.preset, if r.series_s { "Series S" } else { "Series X" })) {
-                                self.apply_recommended(&r);
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(text(&r.why, 13.0, DIM)).wrap());
-                });
-                ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            const TABS: [&str; 6] = ["Principal", "Lokes", "Imagem", "Memória", "Processador", "Áudio"];
+            let names: Vec<&str> = TABS.iter().copied().take(options::GROUPS.len() + 1).collect();
+            let mut tab = names[self.tab].to_owned();
+            if pills(ui, &names, &mut tab, |c| c.to_owned()) {
+                self.tab = names.iter().position(|n| *n == tab).unwrap_or(0);
             }
-            section(ui, "Predefinição gráfica");
-            let icons = ["⚡", "⚖", "✨"];
-            ui.columns(options::PRESETS.len(), |cols| {
-                for (i, p) in options::PRESETS.iter().enumerate() {
-                    let on = current == Some(i);
-                    let resp = egui::Frame::default()
-                        .fill(if on { PINK.gamma_multiply(0.14) } else { CARD })
-                        .stroke(Stroke::new(if on { 1.5_f32 } else { 1.0 }, if on { PINK } else { LINE }))
-                        .corner_radius(CornerRadius::same(14))
-                        .inner_margin(Margin::same(14))
-                        .show(&mut cols[i], |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.set_min_height(92.0);
-                            ui.horizontal(|ui| {
-                                ui.label(text(icons.get(i).copied().unwrap_or("•"), 20.0, if on { PINK } else { PURPLE }));
-                                ui.label(strong(p.name, 16.0, TEXT));
-                                if i == 1 {
-                                    chip(ui, "RECOMENDADO", GOOD);
-                                }
-                            });
-                            ui.add(egui::Label::new(text(p.help, 12.5, DIM)).wrap());
-                        })
-                        .response
-                        .interact(Sense::click());
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        for (k, v) in p.values {
-                            self.set(k, (*v).to_owned());
-                        }
-                    }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.available_width() > 130.0 && quiet_button(ui, Some(Icon::Reload), "Recarregar") {
+                    self.reload_options();
                 }
             });
-            if current.is_none() {
-                ui.label(text("Personalizado: as opções abaixo não batem com nenhuma predefinição.", 12.5, DIM));
+        });
+        ui.add_space(8.0);
+        let foot = if self.edits.is_empty() { 0.0 } else { 74.0 };
+        let height = (ui.available_height() - foot).max(120.0);
+        egui::ScrollArea::vertical().id_salt(("opcoes", self.tab)).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 12.0);
+            match self.tab.checked_sub(1).and_then(|g| options::GROUPS.get(g)) {
+                Some(group) => self.options_group(ui, group),
+                None => self.options_main(ui),
             }
-            ui.add_space(8.0);
-            for group in options::GROUPS {
-                section(ui, group.title);
-                card(ui, |ui| {
-                    for (n, spec) in group.specs.iter().enumerate() {
-                        if n > 0 {
-                            divider(ui);
-                        }
-                        let current = self.value(spec.key);
-                        let changed = self.edits.iter().any(|(k, _)| k == spec.key);
-                        let mut next = current.clone();
-                        App::row(ui, spec.label, changed, spec.help, |ui| match &spec.kind {
-                            options::Kind::Choice(choices)
-                                if choices.len() == 2 && choices.contains(&"on") && choices.contains(&"off") && (current == "on" || current == "off") =>
-                            {
-                                let mut on = current == "on";
-                                if switch(ui, &mut on).changed() {
-                                    next = if on { "on" } else { "off" }.to_owned();
-                                }
-                            }
-                            options::Kind::Choice(choices) if choices.len() <= 5 && choices.contains(&current.as_str()) => {
-                                pills(ui, choices, &mut next, |c| c.to_owned());
-                            }
-                            options::Kind::Choice(choices) => {
-                                egui::ComboBox::from_id_salt(spec.key).selected_text(&current).width(200.0).show_ui(ui, |ui| {
-                                    for c in choices.iter() {
-                                        ui.selectable_value(&mut next, (*c).to_owned(), *c);
-                                    }
-                                    if !choices.contains(&current.as_str()) {
-                                        ui.selectable_value(&mut next, current.clone(), current.as_str());
-                                    }
-                                });
-                            }
-                            options::Kind::Text => {
-                                ui.add(egui::TextEdit::singleline(&mut next).desired_width(200.0).margin(Margin::symmetric(10, 6)));
-                            }
-                        });
-                        if next != current {
-                            self.set(spec.key, next.trim().to_ascii_lowercase());
+            ui.add_space(12.0);
+        });
+        if foot > 0.0 {
+            self.options_bar(ui);
+        }
+    }
+
+    /// One group of options, a line each.
+    fn options_group(&mut self, ui: &mut egui::Ui, group: &options::Group) {
+        section(ui, group.title);
+        card(ui, |ui| {
+            let right = (ui.available_width() * 0.5).min(370.0);
+            for (n, spec) in group.specs.iter().enumerate() {
+                if n > 0 {
+                    divider(ui);
+                }
+                let current = self.value(spec.key);
+                let changed = self.edits.iter().any(|(k, _)| k == spec.key);
+                let mut next = current.clone();
+                App::row(ui, 0.0, right, spec.label, changed, spec.help, |ui| match &spec.kind {
+                    options::Kind::Choice(choices)
+                        if choices.len() == 2 && choices.contains(&"on") && choices.contains(&"off") && (current == "on" || current == "off") =>
+                    {
+                        let mut on = current == "on";
+                        if switch(ui, &mut on).changed() {
+                            next = if on { "on" } else { "off" }.to_owned();
                         }
                     }
+                    options::Kind::Choice(choices)
+                        if choices.contains(&current.as_str())
+                            && pills_width(ui, &choices.iter().map(|c| options::shown(c)).collect::<Vec<_>>()) <= right =>
+                    {
+                        pills(ui, choices, &mut next, options::shown);
+                    }
+                    options::Kind::Choice(choices) => {
+                        egui::ComboBox::from_id_salt(spec.key).selected_text(options::shown(&current)).width(200.0).height(420.0).show_ui(ui, |ui| {
+                            for c in choices.iter() {
+                                ui.selectable_value(&mut next, (*c).to_owned(), options::shown(c));
+                            }
+                            if !choices.contains(&current.as_str()) {
+                                ui.selectable_value(&mut next, current.clone(), current.as_str());
+                            }
+                        });
+                    }
+                    options::Kind::Text => {
+                        ui.add(egui::TextEdit::singleline(&mut next).desired_width(180.0).margin(Margin::symmetric(12, 8)));
+                    }
                 });
-                ui.add_space(6.0);
+                if next != current {
+                    self.set(spec.key, next.trim().to_ascii_lowercase());
+                }
             }
-            ui.add_space(4.0);
-            ui.label(text("Ao jogar, as mudanças são salvas sozinhas. O anterior fica como options.ini.antes-app.", 12.5, DIM));
-            ui.add_space(10.0);
-            self.profiles_card(ui);
-            ui.add_space(10.0);
         });
+        if group.title.starts_with("Memória") {
+            ui.add_space(6.0);
+            ui.label(text("Com o Smart Access Memory ligado na BIOS, a Ponte põe o heap gráfico direto na memória da placa.", 13.0, DIM));
+        }
+    }
+
+    /// The first tab: what this PC is and what Lokes recommends for it, the presets, the profiles.
+    fn options_main(&mut self, ui: &mut egui::Ui) {
+        if let Some((pc, r)) = self.recommended() {
+            section(ui, "Recomendado pro teu PC");
+            let on = self.is_recommended(&r);
+            card(ui, |ui| {
+                let sub = format!("{:.0} GB de VRAM · {} GB de RAM · {} threads", pc.vram_mb as f64 / 1024.0, pc.ram_gb, pc.threads);
+                let rect = App::row(ui, 58.0, 250.0_f32.min(ui.available_width() * 0.45), &pc.gpu, false, &sub, |ui| {
+                    if on {
+                        chip(ui, "Em uso", GOOD);
+                    } else if outline_button(ui, &format!("Aplicar: {} + {}", r.preset, if r.series_s { "Series S" } else { "Series X" })) {
+                        self.apply_recommended(&r);
+                    }
+                });
+                step_badge(ui.painter(), Rect::from_center_size(Pos2::new(rect.left() + 21.0, rect.center().y), Vec2::splat(42.0)), Icon::Chip, on, false);
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(text(&r.why, 13.0, DIM)).wrap());
+            });
+            ui.add_space(8.0);
+        }
+        // The presets as three cards; the one the options match now is lit.
+        section(ui, "Predefinição gráfica");
+        let current = options::PRESETS.iter().position(|p| p.values.iter().all(|(k, v)| self.value(k) == *v));
+        let icons = [Icon::Bolt, Icon::Scale, Icon::Gem];
+        ui.columns(options::PRESETS.len(), |cols| {
+            // As tall as the longest text asks for.
+            let inner = cols[0].available_width() - 32.0;
+            let helps: Vec<_> = options::PRESETS.iter().map(|p| cols[0].painter().layout(p.help.to_owned(), egui::FontId::proportional(13.0), DIM, inner)).collect();
+            let height = helps.iter().map(|g| g.size().y).fold(0.0, f32::max) + 96.0;
+            for (i, (p, help)) in options::PRESETS.iter().zip(helps).enumerate() {
+                let on = current == Some(i);
+                let ui = &mut cols[i];
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+                let t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || resp.has_focus());
+                let q = ui.painter();
+                q.rect_filled(rect, 14.0, glass());
+                if on {
+                    q.rect_filled(rect, 14.0, PINK.gamma_multiply(0.18));
+                }
+                let edge = if on { PINK } else { lerp(LINE, PURPLE, t) };
+                q.rect_stroke(rect, 14.0, Stroke::new(if on { 1.8_f32 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+                let at = rect.min + Vec2::new(16.0, 16.0);
+                icon(q, icons[i.min(2)], at + Vec2::splat(11.0), 22.0, if on { PINK } else { PURPLE });
+                q.text(at + Vec2::new(0.0, 34.0), egui::Align2::LEFT_TOP, p.name, semi(16.5), TEXT);
+                q.galley(at + Vec2::new(0.0, 60.0), help, DIM);
+                let tag = if on { "Em uso" } else if i == 1 { "Recomendado" } else { "" };
+                if !tag.is_empty() {
+                    let c = if on { PINK } else { GOOD };
+                    let g = q.layout_no_wrap(tag.to_owned(), semi(12.0), c);
+                    let pill = Rect::from_min_size(Pos2::new(rect.right() - g.size().x - 34.0, at.y), Vec2::new(g.size().x + 20.0, 23.0));
+                    q.rect_filled(pill, 11.5, c.gamma_multiply(0.16));
+                    q.galley(pill.center() - g.size() / 2.0, g, c);
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    for (k, v) in p.values {
+                        self.set(k, (*v).to_owned());
+                    }
+                }
+            }
+        });
+        if current.is_none() {
+            ui.label(text("Personalizado: as opções não batem com nenhuma predefinição.", 13.0, DIM));
+        }
+        ui.add_space(12.0);
+        section(ui, "Perfis");
+        self.profiles_card(ui);
+        ui.add_space(6.0);
+        ui.label(text("Ao jogar, as mudanças são salvas sozinhas. O anterior fica como options.ini.antes-app.", 13.0, DIM));
     }
 
     /// Profiles: the options saved under a name ("Benchmark", "Bonito", "Leve") and put back in a click.
     fn profiles_card(&mut self, ui: &mut egui::Ui) {
-        section(ui, "Perfis");
         card(ui, |ui| {
             card_title(ui, "Perfis de configuração", "Salve as opções de agora com um nome e troque entre elas num clique.");
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.profile_name)
-                        .hint_text("Nome do perfil (ex.: Benchmark)")
-                        .desired_width(260.0)
-                        .min_size(Vec2::new(0.0, 32.0)),
+                        .hint_text(text("Nome do perfil (ex.: Benchmark)", 14.0, DIM))
+                        .desired_width(240.0)
+                        .margin(Margin::symmetric(12, 9)),
                 );
                 if outline_button(ui, "Salvar perfil") {
                     // What the page shows is what goes in: save first, then copy.
@@ -876,7 +902,7 @@ impl App {
                         if ui.add(egui::Button::new(text("Apagar", 12.5, DIM)).frame(false)).clicked() {
                             remove = Some(p.path.clone());
                         }
-                        if outline_button(ui, "Usar") {
+                        if quiet_button(ui, None, "Usar") {
                             apply = Some((p.name.clone(), p.path.clone()));
                         }
                     });
@@ -923,10 +949,10 @@ impl App {
                         ));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if outline_button(ui, "Abrir pasta") {
+                        if quiet_button(ui, Some(Icon::Folder), "Abrir pasta") {
                             open(&data.join("saves"));
                         }
-                        if big_button(ui, "Fazer backup", 170.0, 38.0, here > 0) {
+                        if big_button(ui, Some(Icon::Disk), "Fazer backup", Vec2::new(170.0, 40.0), here > 0) {
                             match manage::backup(&self.root, "") {
                                 Ok(to) => {
                                     let name = to.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -956,7 +982,7 @@ impl App {
                             ui.label(text(human_bytes(b.bytes), 12.5, DIM));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if outline_button(ui, "Abrir") {
+                            if quiet_button(ui, Some(Icon::Folder), "Abrir") {
                                 open(&b.path);
                             }
                             if outline_button(ui, if asked { "Confirmar" } else { "Restaurar" }) {
@@ -993,36 +1019,30 @@ impl App {
     fn page_benchmark(&mut self, ui: &mut egui::Ui) {
         let ok = self.root.join("virage").join("record.py").exists();
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(strong("Rota VIrage", 17.0, TEXT));
-                    ui.label(text("6 trechos, ~10 min, a mesma rota toda vez.", 13.0, DIM));
-                    ui.label(text("Feche o Chrome e o Gerenciador de Tarefas, e não mexa no mouse.", 13.0, DIM));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let busy = self.running.is_some();
-                    if big_button(ui, if busy { "RODANDO…" } else { "⏱  RODAR" }, 170.0, 48.0, ok && !busy) {
-                        let mut args = vec!["-Bench", "virage-reference"];
-                        if self.series_s {
-                            args.push("-SeriesS");
-                        }
-                        self.launch("Benchmark", &args);
+            let help = "6 trechos, ~10 min, a mesma rota toda vez. Feche o Chrome e o Gerenciador de Tarefas, e não mexa no mouse.";
+            App::row(ui, 0.0, 190.0, "Rota VIrage", false, help, |ui| {
+                let busy = self.running.is_some();
+                if big_button(ui, Some(Icon::Timer), if busy { "Rodando…" } else { "Rodar" }, Vec2::new(170.0, 48.0), ok && !busy) {
+                    let mut args = vec!["-Bench", "virage-reference"];
+                    if self.series_s {
+                        args.push("-SeriesS");
                     }
-                });
+                    self.launch("Benchmark", &args);
+                }
             });
             if !ok {
                 ui.label(text("O VIrage não está na pasta virage\\.", 13.0, BAD));
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.button("↻ Atualizar lista").clicked() {
+                if quiet_button(ui, Some(Icon::Reload), "Atualizar lista") {
                     self.reload_runs();
                 }
-                if ui.button("Pasta bench").clicked() {
+                if quiet_button(ui, Some(Icon::Folder), "Pasta bench") {
                     open(&self.root.join("bench"));
                 }
                 if let Some(r) = self.runs.get(self.compare) {
-                    if ui.button("Abrir o teste 'Depois'").clicked() {
+                    if quiet_button(ui, None, "Abrir o teste 'Depois'") {
                         open(&r.folder);
                     }
                 }
@@ -1042,9 +1062,9 @@ impl App {
             for (col, (tag, which, id, color)) in cols.iter_mut().zip([("ANTES", self.base, "base", DIM), ("DEPOIS", self.compare, "compare", PINK)]) {
                 let mut pick = which;
                 egui::Frame::default()
-                    .fill(CARD)
+                    .fill(glass())
                     .stroke(Stroke::new(1.0_f32, LINE))
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(14))
                     .inner_margin(Margin::same(12))
                     .show(col, |ui| {
                         ui.set_width(ui.available_width());
@@ -1056,10 +1076,11 @@ impl App {
                         });
                         if let Some(r) = self.runs.get(pick) {
                             let (s, c) = match (&r.failure, r.status.as_str()) {
-                                (Some(f), _) => (format!("{} ({f})", r.status), BAD),
+                                (Some(f), _) => (format!("não terminou ({f})"), BAD),
+                                (None, "complete") => ("completo".to_owned(), GOOD),
                                 (None, s) => (s.to_owned(), GOOD),
                             };
-                            ui.label(text(format!("{s} · exe {}", r.exe_sha.get(..8).unwrap_or("")), 12.0, c));
+                            ui.add(egui::Label::new(text(format!("{s} · exe {}", r.exe_sha.get(..8).unwrap_or("")), 12.5, c)).truncate());
                         }
                     });
                 if id == "base" {
@@ -1075,9 +1096,9 @@ impl App {
         let (fa, fb) = (a.fps.unwrap_or(0.0), b.fps.unwrap_or(0.0));
         let diff = if fa > 0.0 { (fb / fa - 1.0) * 100.0 } else { 0.0 };
         ui.columns(3, |cols| {
-            stat(&mut cols[0], "fps médio antes", &format!("{fa:.1}"), DIM, "");
-            stat(&mut cols[1], "fps médio depois", &format!("{fb:.1}"), PINK, "");
-            stat(&mut cols[2], "diferença", &format!("{diff:+.1}%"), if diff > 1.0 { GOOD } else if diff < -1.0 { BAD } else { TEXT }, "");
+            stat(&mut cols[0], "fps médio antes", &format!("{fa:.1}"), DIM);
+            stat(&mut cols[1], "fps médio depois", &format!("{fb:.1}"), PINK);
+            stat(&mut cols[2], "diferença", &format!("{diff:+.1}%"), if diff > 1.0 { GOOD } else if diff < -1.0 { BAD } else { TEXT });
         });
         ui.add_space(10.0);
         card(ui, |ui| {
@@ -1139,10 +1160,10 @@ impl App {
                 self.reload_log();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Pasta logs").clicked() {
+                if quiet_button(ui, Some(Icon::Folder), "Pasta logs") {
                     open(&self.root.join("logs"));
                 }
-                if ui.button("↻ Recarregar").clicked() {
+                if quiet_button(ui, Some(Icon::Reload), "Recarregar") {
                     self.reload_log();
                 }
             });
@@ -1159,8 +1180,8 @@ impl App {
             let mut stats: Vec<(&str, String, Color32)> = Vec::new();
             if let Some((avg, min, _)) = log.fps_stats() {
                 stats.push(("fps médio no mundo", format!("{avg:.1}"), PINK));
-                stats.push(("pior trecho (5 s)", format!("{min:.1}"), CYAN));
-                stats.push(("tempo a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) * 100.0), GOOD));
+                stats.push(("pior trecho (5 s)", format!("{min:.1}"), TEXT));
+                stats.push(("tempo a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) * 100.0), TEXT));
             }
             stats.push(("travadas (>60 ms)", log.hitches.len().to_string(), if log.hitches.len() > 10 { BAD } else { TEXT }));
             if let Some((used, budget)) = log.memory {
@@ -1168,7 +1189,7 @@ impl App {
             }
             ui.columns(stats.len(), |cols| {
                 for (col, (title, value, color)) in cols.iter_mut().zip(&stats) {
-                    stat(col, title, value, *color, "");
+                    stat(col, title, value, *color);
                 }
             });
             ui.add_space(12.0);
@@ -1197,8 +1218,8 @@ impl App {
                             let full = (ui.available_width() - 70.0).max(10.0);
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(full, 14.0), Sense::hover());
                             ui.painter().rect_filled(rect, 7.0, BG);
-                            let fill = Rect::from_min_size(rect.min, Vec2::new((full * (*ms / top) as f32).max(6.0), rect.height()));
-                            gradient(ui, fill.shrink2(Vec2::new(0.0, 0.0)), &[PURPLE, PINK]);
+                            let fill = Rect::from_min_size(rect.min, Vec2::new((full * (*ms / top) as f32).max(14.0), rect.height()));
+                            rounded_gradient(ui.painter(), fill, 7.0, PURPLE, PINK);
                             ui.label(strong(format!("{ms:.2}"), 13.0, TEXT));
                         });
                     }
@@ -1367,18 +1388,26 @@ impl eframe::App for App {
         self.poll();
         self.poll_picked();
         if self.running.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            // Once a second, for the clock: the game has the card to itself.
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
+        // The scenery over the whole window, clear on Jogar and shaded elsewhere; it leans a little to the pointer.
+        let screen = ctx.screen_rect();
+        let open = ctx.animate_value_with_time(egui::Id::new("clear"), if self.page == Page::Jogar { 0.0 } else { 0.58 }, 0.25);
+        let lean = ctx.pointer_latest_pos().map_or(Vec2::ZERO, |p| (p - screen.center()) / screen.size() * 2.0);
+        let shift = Vec2::new(
+            ctx.animate_value_with_time(egui::Id::new("lean-x"), lean.x, 0.35),
+            ctx.animate_value_with_time(egui::Id::new("lean-y"), lean.y, 0.35),
+        );
+        backdrop(&ctx.layer_painter(egui::LayerId::background()), screen, self.art.as_ref(), shift, open);
         egui::SidePanel::left("nav")
-            .exact_width(240.0)
+            .exact_width(232.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::default().fill(BG).inner_margin(Margin::symmetric(16, 18)).stroke(Stroke::new(1.0_f32, LINE)))
+            .frame(egui::Frame::default().fill(Color32::from_rgba_unmultiplied(0x0d, 0x07, 0x18, 170)).inner_margin(Margin::symmetric(16, 18)))
             .show(ctx, |ui| self.sidebar(ui));
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(PANEL)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default()).show(ctx, |ui| {
             let full = ui.max_rect();
-            // The backdrop: full on Jogar, faint elsewhere.
-            backdrop(&ui.painter_at(full), full, if self.page == Page::Jogar { 1.0 } else { 0.35 });
             // The top strip moves the window; a double click maximizes it.
             let bar = Rect::from_min_size(full.min, Vec2::new(full.width() - 140.0, 40.0));
             let drag = ui.interact(bar, egui::Id::new("drag-top"), Sense::click_and_drag());
@@ -1389,39 +1418,59 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             window_buttons(ui, full);
-            egui::Frame::default().inner_margin(Margin { left: 40, right: 36, top: 44, bottom: 24 }).show(ui, |ui| {
-                let all_set = self.game_dir.is_some() && self.cache_bytes > 512 * 1024 * 1024;
-                let (title, sub) = match self.page {
-                    Page::Jogar if all_set => ("Tudo pronto", "O jogo está configurado. É só jogar."),
-                    Page::Jogar => ("Preparar o jogo", "Configure o jogo com as opções recomendadas."),
-                    Page::Opcoes => ("Opções", "Tudo do options.ini, sem abrir o arquivo."),
-                    Page::Benchmark => ("Benchmark", "A mesma rota do VIrage toda vez: compare duas versões ou configurações."),
-                    Page::Logs => ("Logs", "A última sessão: fps, travadas, VRAM e o Raio-X."),
-                    Page::Saves => ("Saves", "Backup dos teus saves antes de testar algo novo, e de volta num clique."),
-                };
-                self.title(ui, title, sub);
-                match self.page {
-                    Page::Jogar => {
-                        // The steps stay at the width of the text column.
-                        let w = ui.available_width().min(820.0);
-                        ui.allocate_ui_with_layout(Vec2::new(w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.set_width(w);
-                            self.page_jogar(ui);
-                        });
+            egui::Frame::default().inner_margin(Margin { left: 40, right: 32, top: 38, bottom: 20 }).show(ui, |ui| {
+                // Pages stay readable on a wide window.
+                let w = ui.available_width().min(if self.page == Page::Jogar { 640.0 } else { 1060.0 });
+                ui.allocate_ui_with_layout(Vec2::new(w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(w);
+                    let all_set = self.game_dir.is_some() && self.cache_bytes > SHADERS_READY;
+                    let (title, sub) = match self.page {
+                        Page::Jogar if self.running.is_some() => ("Rodando", "Bom jogo. O Lokes fica quieto até tu voltar."),
+                        Page::Jogar if all_set => ("Tudo pronto", "O jogo está configurado. É só jogar."),
+                        Page::Jogar => ("Preparar o jogo", "Faltam só os passos acesos."),
+                        Page::Opcoes => ("Opções", "Tudo do options.ini, sem abrir o arquivo."),
+                        Page::Benchmark => ("Benchmark", "A mesma rota do VIrage toda vez: compare duas versões ou configurações."),
+                        Page::Logs => ("Logs", "A última sessão: fps, travadas, VRAM e o Raio-X."),
+                        Page::Saves => ("Saves", "Backup dos teus saves antes de testar algo novo, e de volta num clique."),
+                    };
+                    App::title(ui, title, sub);
+                    match self.page {
+                        Page::Jogar => self.page_jogar(ui),
+                        Page::Opcoes => self.page_opcoes(ui),
+                        Page::Benchmark => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                                ui.set_width(ui.available_width() - 12.0);
+                                self.page_benchmark(ui);
+                            });
+                        }
+                        Page::Logs => self.page_logs(ui),
+                        Page::Saves => self.page_saves(ui),
                     }
-                    Page::Opcoes => self.page_opcoes(ui),
-                    Page::Benchmark => {
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                            ui.set_width(ui.available_width() - 10.0);
-                            self.page_benchmark(ui);
-                        });
-                    }
-                    Page::Logs => self.page_logs(ui),
-                    Page::Saves => self.page_saves(ui),
-                }
+                });
             });
         });
+        self.toast(ctx);
+        // The window's own edge.
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("edge"))).rect_stroke(screen, 0.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
     }
+}
+
+/// The cache size from which the shaders count as translated.
+const SHADERS_READY: u64 = 512 * 1024 * 1024;
+
+/// A session's fps as a small curve, the world only.
+fn spark(p: &egui::Painter, area: Rect, log: &logs::Summary) {
+    let v: Vec<f32> = log.world().map(|s| s.fps as f32).collect();
+    if v.len() < 2 {
+        return;
+    }
+    let top = v.iter().copied().fold(30.0_f32, f32::max);
+    let points = v
+        .iter()
+        .enumerate()
+        .map(|(i, f)| Pos2::new(area.left() + area.width() * i as f32 / (v.len() - 1) as f32, area.bottom() - area.height() * f / top))
+        .collect();
+    p.add(egui::Shape::line(points, Stroke::new(1.8_f32, PINK)));
 }
 
 fn main() -> eframe::Result {

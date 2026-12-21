@@ -1,4 +1,4 @@
-//! The look: Windows' own Segoe UI, the Vice City night (purple, sunset pink,
+//! The look: Windows' own Segoe UI, a beach city at sunset (purple, pink,
 //! orange, neon cyan), rounded cards with soft shadows, and the few widgets
 //! the pages share (switches, pills, buttons, gradients).
 
@@ -13,12 +13,14 @@ pub const PANEL: Color32 = Color32::from_rgb(0x15, 0x0c, 0x26);
 pub const CARD: Color32 = Color32::from_rgb(0x1f, 0x13, 0x38);
 pub const CARD_HI: Color32 = Color32::from_rgb(0x2a, 0x1a, 0x4a);
 pub const LINE: Color32 = Color32::from_rgb(0x34, 0x22, 0x58);
+/// A control's edge, lighter than a card's.
+pub const EDGE: Color32 = Color32::from_rgb(0x48, 0x32, 0x74);
 pub const PINK: Color32 = Color32::from_rgb(0xff, 0x3d, 0x9a);
 pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x3d);
 pub const PURPLE: Color32 = Color32::from_rgb(0x8b, 0x5c, 0xff);
 pub const CYAN: Color32 = Color32::from_rgb(0x2e, 0xe6, 0xff);
 pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xee, 0xff);
-pub const DIM: Color32 = Color32::from_rgb(0x9d, 0x8c, 0xbf);
+pub const DIM: Color32 = Color32::from_rgb(0xb3, 0xa4, 0xd2);
 pub const GOOD: Color32 = Color32::from_rgb(0x4d, 0xf0, 0x9c);
 pub const BAD: Color32 = Color32::from_rgb(0xff, 0x5c, 0x6c);
 
@@ -136,8 +138,8 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(glass())
         .stroke(Stroke::new(1.0_f32, LINE))
         .corner_radius(CornerRadius::same(14))
-        .shadow(Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(90) })
-        .inner_margin(Margin::same(18))
+        .shadow(Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(70) })
+        .inner_margin(Margin::symmetric(20, 18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -161,9 +163,8 @@ pub fn section(ui: &mut Ui, s: &str) {
     ui.add_space(2.0);
 }
 
-/// `rect` filled left to right through `colors`, its corners rounded by `r` only as far as a mesh goes
-/// (the gradient's own corners are square; a rounded frame is painted over it where wanted).
-pub fn gradient(ui: &Ui, rect: Rect, colors: &[Color32]) {
+/// `rect` filled left to right through `colors`.
+pub fn hgradient(p: &egui::Painter, rect: Rect, colors: &[Color32]) {
     let mut mesh = egui::Mesh::default();
     let n = colors.len().max(2) - 1;
     for (i, c) in colors.iter().enumerate() {
@@ -176,187 +177,169 @@ pub fn gradient(ui: &Ui, rect: Rect, colors: &[Color32]) {
         mesh.add_triangle(a, a + 1, a + 2);
         mesh.add_triangle(a + 1, a + 2, a + 3);
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
-}
-
-/// `rect` filled top to bottom from `top` to `bottom`.
-pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
-}
-
-/// A strip along `spine`, `width(t)` wide at each point (t from 0 to 1), in one color: a palm's trunk or frond.
-fn strip(p: &egui::Painter, spine: &[Pos2], width: impl Fn(f32) -> f32, color: Color32) {
-    if spine.len() < 2 {
-        return;
-    }
-    let mut mesh = egui::Mesh::default();
-    let n = spine.len() - 1;
-    for (i, pt) in spine.iter().enumerate() {
-        let a = spine[i.saturating_sub(1)];
-        let b = spine[(i + 1).min(n)];
-        let d = (b - a).normalized();
-        let normal = Vec2::new(-d.y, d.x) * width(i as f32 / n as f32) / 2.0;
-        mesh.colored_vertex(*pt + normal, color);
-        mesh.colored_vertex(*pt - normal, color);
-    }
-    for i in 0..n as u32 {
-        let k = i * 2;
-        mesh.add_triangle(k, k + 1, k + 2);
-        mesh.add_triangle(k + 1, k + 2, k + 3);
-    }
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// A palm tree's silhouette: a leaning, tapering trunk and drooping fronds, `h` tall from `base`.
-pub fn palm(p: &egui::Painter, base: Pos2, h: f32, lean: f32, color: Color32) {
-    let top = Pos2::new(base.x + lean * h, base.y - h);
-    let ctrl = Pos2::new(base.x + lean * h * 0.15, base.y - h * 0.55);
-    let trunk: Vec<Pos2> = (0..=24)
-        .map(|i| {
-            let t = i as f32 / 24.0;
-            let u = 1.0 - t;
-            Pos2::new(u * u * base.x + 2.0 * u * t * ctrl.x + t * t * top.x, u * u * base.y + 2.0 * u * t * ctrl.y + t * t * top.y)
-        })
-        .collect();
-    strip(p, &trunk, |t| h * (0.055 - 0.03 * t), color);
-    // Fronds: arching out from the crown and hanging at the tips, each feathered with leaflets on both sides.
-    let len = h * 0.34;
-    let down = Vec2::new(0.0, 1.0);
-    for k in 0..10 {
-        let f = k as f32 / 9.0;
-        let angle = -std::f32::consts::PI * (0.04 + 0.92 * f) + (k as f32 * 2.3).sin() * 0.08;
-        let dir = Vec2::new(angle.cos(), angle.sin());
-        let reach = len * (0.85 + 0.25 * (k as f32 * 1.7).cos().abs());
-        let spine: Vec<Pos2> = (0..=20)
-            .map(|i| {
-                let t = i as f32 / 20.0;
-                let droop = t * t * reach * (0.75 + 0.35 * dir.x.abs());
-                top + dir * reach * t + down * droop
-            })
-            .collect();
-        strip(p, &spine, |t| reach * 0.05 * (1.0 - t * 0.8), color);
-        for i in 1..20 {
-            let t = i as f32 / 20.0;
-            let d = (spine[i + 1] - spine[i - 1]).normalized();
-            let n = Vec2::new(-d.y, d.x);
-            let l = reach * 0.22 * (1.0 - t).powf(0.6) * (t * 5.0).min(1.0);
-            for side in [1.0_f32, -1.0] {
-                let leaf = (n * side * 0.75 + d * 0.55 + down * 0.35).normalized();
-                let from = spine[i];
-                let to = from + leaf * l;
-                let mid = from + leaf * l * 0.5 + down * l * 0.08;
-                strip(p, &[from, mid, to], |u| (reach * 0.035) * (1.0 - u * 0.85), color);
+/// The scenery (assets/cenario.jpg, drawn by arte/cenario.py), over the whole window.
+pub fn scenery(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(include_bytes!("../assets/cenario.jpg")).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture("cenario", pixels, egui::TextureOptions::LINEAR))
+}
+
+/// The scenery filling `rect` (cropped, never stretched), slid by `shift` (-1 to 1 each way), under a shade that
+/// is `dim` strong all over and stronger still on the left, where the text is.
+pub fn backdrop(p: &egui::Painter, rect: Rect, art: Option<&egui::TextureHandle>, shift: Vec2, dim: f32) {
+    p.rect_filled(rect, 0.0, PANEL);
+    let Some(art) = art else { return };
+    let (iw, ih) = (art.size_vec2().x, art.size_vec2().y);
+    // A little larger than the window, so that it has room to slide.
+    let scale = (rect.width() / iw).max(rect.height() / ih) * 1.03;
+    let (w, h) = (rect.width() / scale / iw, rect.height() / scale / ih);
+    // The right edge (the sun and the palms) and the horizon stay in view at any window shape.
+    let x = (1.0 - w) * 0.92 + shift.x * 0.006;
+    let y = (1.0 - h) * 0.45 + shift.y * 0.006;
+    let uv = Rect::from_min_size(Pos2::new(x.clamp(0.0, 1.0 - w), y.clamp(0.0, 1.0 - h)), Vec2::new(w, h));
+    p.image(art.id(), rect, uv, Color32::WHITE);
+    let shade = |a: f32| Color32::from_rgba_unmultiplied(0x0d, 0x07, 0x18, (a.clamp(0.0, 1.0) * 255.0) as u8);
+    p.rect_filled(rect, 0.0, shade(dim));
+    let left = Rect::from_min_max(rect.min, Pos2::new(rect.left() + rect.width() * 0.80, rect.bottom()));
+    hgradient(p, left, &[shade(0.72), shade(0.60), shade(0.34), shade(0.0)]);
+}
+
+/// The icons, drawn as lines so that they look the same on every Windows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Play,
+    Sliders,
+    Disk,
+    Timer,
+    Chart,
+    Folder,
+    Console,
+    Chip,
+    Bolt,
+    Scale,
+    Gem,
+    Reload,
+    Close,
+}
+
+/// `icon` in a square `s` wide around `c`.
+pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, s: f32, color: Color32) {
+    let k = s / 20.0;
+    let at = |x: f32, y: f32| c + Vec2::new(x, y) * k;
+    let st = Stroke::new((1.7 * k).max(1.2), color);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(egui::Shape::line(pts.iter().map(|(x, y)| at(*x, *y)).collect(), st));
+    };
+    let shut = |pts: &[(f32, f32)]| {
+        p.add(egui::Shape::closed_line(pts.iter().map(|(x, y)| at(*x, *y)).collect(), st));
+    };
+    let boxed = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+        p.rect_stroke(Rect::from_min_max(at(x0, y0), at(x1, y1)), r * k, st, egui::StrokeKind::Middle);
+    };
+    match icon {
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(vec![at(-5.0, -7.5), at(8.0, 0.0), at(-5.0, 7.5)], color, Stroke::new(2.0 * k, color)));
+        }
+        Icon::Sliders => {
+            for (y, x) in [(-6.0, 3.0), (0.0, -4.0), (6.0, 1.0)] {
+                line(&[(-8.0, y), (x - 2.4, y)]);
+                line(&[(x + 2.4, y), (8.0, y)]);
+                p.circle_stroke(at(x, y), 2.4 * k, st);
             }
         }
-    }
-    p.circle_filled(top, h * 0.035, color);
-}
-
-/// A row of towers along `rect`'s bottom, some with antennas and a few lit windows.
-pub fn skyline(p: &egui::Painter, rect: Rect, seed: u32, color: Color32, lit: Color32) {
-    let mut x = rect.left();
-    let mut s = seed;
-    while x < rect.right() {
-        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let w = rect.height() * (0.10 + (s >> 28) as f32 * 0.02);
-        let h = rect.height() * (0.25 + ((s >> 20) & 0x3f) as f32 / 63.0 * 0.75);
-        let tower = Rect::from_min_max(Pos2::new(x, rect.bottom() - h), Pos2::new(x + w, rect.bottom()));
-        p.rect_filled(tower, 0.0, color);
-        if s & 7 == 1 {
-            p.line_segment([Pos2::new(tower.center().x, tower.top()), Pos2::new(tower.center().x, tower.top() - h * 0.15)], Stroke::new(1.5_f32, color));
+        Icon::Disk => {
+            shut(&[(-7.5, -7.5), (4.0, -7.5), (7.5, -4.0), (7.5, 7.5), (-7.5, 7.5)]);
+            line(&[(-3.5, -7.5), (-3.5, -3.0), (2.5, -3.0), (2.5, -7.5)]);
+            line(&[(-4.0, 7.5), (-4.0, 1.5), (4.0, 1.5), (4.0, 7.5)]);
         }
-        let rows = (h / 9.0) as i32;
-        for r in 1..rows {
-            for c in 0..((w / 7.0) as i32).max(1) {
-                let bits = s.rotate_left((r * 5 + c * 3) as u32);
-                if bits & 0x1f == 3 {
-                    let wr = Rect::from_min_size(Pos2::new(tower.left() + 3.0 + c as f32 * 7.0, tower.top() + r as f32 * 9.0), Vec2::new(2.5, 3.0));
-                    p.rect_filled(wr, 0.0, lit);
-                }
+        Icon::Timer => {
+            p.circle_stroke(at(0.0, 1.5), 7.0 * k, st);
+            line(&[(0.0, 1.5), (0.0, -2.5)]);
+            line(&[(-2.5, -8.5), (2.5, -8.5)]);
+            line(&[(5.6, -5.4), (7.2, -7.0)]);
+        }
+        Icon::Chart => {
+            line(&[(-8.0, -8.0), (-8.0, 8.0), (8.0, 8.0)]);
+            line(&[(-4.5, 3.0), (-1.0, -1.5), (2.0, 1.0), (7.0, -5.5)]);
+        }
+        Icon::Folder => shut(&[(-8.0, -6.0), (-2.5, -6.0), (-0.5, -3.5), (8.0, -3.5), (8.0, 6.5), (-8.0, 6.5)]),
+        Icon::Console => {
+            boxed(-8.0, -5.5, 8.0, 5.5, 5.0);
+            line(&[(-5.5, 0.0), (-1.5, 0.0)]);
+            line(&[(-3.5, -2.0), (-3.5, 2.0)]);
+            p.circle_filled(at(2.7, 1.2), 1.3 * k, color);
+            p.circle_filled(at(5.2, -1.2), 1.3 * k, color);
+        }
+        Icon::Chip => {
+            boxed(-5.5, -5.5, 5.5, 5.5, 1.5);
+            boxed(-2.0, -2.0, 2.0, 2.0, 0.5);
+            for v in [-3.0, 0.0, 3.0] {
+                line(&[(v, -8.5), (v, -5.5)]);
+                line(&[(v, 5.5), (v, 8.5)]);
+                line(&[(-8.5, v), (-5.5, v)]);
+                line(&[(5.5, v), (8.5, v)]);
             }
         }
-        x += w + 1.0;
+        Icon::Bolt => shut(&[(1.5, -8.5), (-5.5, 1.5), (-0.5, 1.5), (-1.5, 8.5), (5.5, -2.0), (0.5, -2.0)]),
+        Icon::Scale => {
+            line(&[(0.0, -8.0), (0.0, 7.5)]);
+            line(&[(-4.0, 7.5), (4.0, 7.5)]);
+            line(&[(-6.5, -5.5), (6.5, -5.5)]);
+            shut(&[(-6.5, -5.5), (-9.0, 1.0), (-4.0, 1.0)]);
+            shut(&[(6.5, -5.5), (4.0, 1.0), (9.0, 1.0)]);
+        }
+        Icon::Gem => {
+            shut(&[(-4.5, -7.0), (4.5, -7.0), (8.5, -2.0), (0.0, 8.0), (-8.5, -2.0)]);
+            line(&[(-8.5, -2.0), (8.5, -2.0)]);
+            line(&[(-3.0, -2.0), (0.0, 8.0), (3.0, -2.0)]);
+        }
+        Icon::Close => {
+            line(&[(-6.0, -6.0), (6.0, 6.0)]);
+            line(&[(6.0, -6.0), (-6.0, 6.0)]);
+        }
+        Icon::Reload => {
+            let arc: Vec<Pos2> = (0..=24).map(|i| (-20.0 + 300.0 * i as f32 / 24.0_f32).to_radians()).map(|a| at(a.cos() * 7.5, a.sin() * 7.5)).collect();
+            p.add(egui::Shape::line(arc, st));
+            line(&[(7.6, -8.6), (7.4, -2.8), (1.8, -3.2)]);
+        }
     }
 }
 
-/// Glow: soft circles of `color` getting fainter outward from `center`.
-pub fn glow(p: &egui::Painter, center: Pos2, radius: f32, color: Color32, strength: f32) {
-    for i in (1..=14).rev() {
-        let r = radius * i as f32 / 14.0;
-        p.circle_filled(center, r, color.gamma_multiply(strength / 14.0));
-    }
-}
-
-/// The sidebar's foot: the sky going pink behind the city and its palms.
-pub fn sidebar_art(p: &egui::Painter, rect: Rect) {
-    vgradient(p, rect, Color32::TRANSPARENT, Color32::from_rgb(0x5a, 0x12, 0x5c));
-    glow(p, Pos2::new(rect.center().x, rect.bottom()), rect.width() * 0.8, PINK, 0.35);
-    let back = Color32::from_rgb(0x3a, 0x10, 0x48);
-    skyline(p, Rect::from_min_max(Pos2::new(rect.left(), rect.top() + rect.height() * 0.35), rect.right_bottom()), 7, back, PINK.gamma_multiply(0.6));
-    let front = Color32::from_rgb(0x16, 0x06, 0x22);
-    skyline(p, Rect::from_min_max(Pos2::new(rect.left(), rect.top() + rect.height() * 0.6), rect.right_bottom()), 99, front, ORANGE.gamma_multiply(0.7));
-    palm(p, Pos2::new(rect.left() + rect.width() * 0.74, rect.bottom()), rect.height() * 0.80, -0.10, front);
-    palm(p, Pos2::new(rect.left() + rect.width() * 0.16, rect.bottom()), rect.height() * 0.55, 0.16, front);
-}
-
-/// The page's backdrop: a pink haze at the top right, the city and palms on the right, all fading into the
-/// panel on the left where the page's text is. `strength` from 0 (none) to 1.
-pub fn backdrop(p: &egui::Painter, rect: Rect, strength: f32) {
-    if strength <= 0.0 {
-        return;
-    }
-    let k = strength;
-    glow(p, Pos2::new(rect.right() - rect.width() * 0.18, rect.top() + rect.height() * 0.15), rect.height() * 0.85, Color32::from_rgb(0xc0, 0x1f, 0x7a), 0.55 * k);
-    glow(p, Pos2::new(rect.right() - rect.width() * 0.05, rect.bottom()), rect.height() * 0.6, PURPLE, 0.35 * k);
-    let far = Color32::from_rgb(0x2c, 0x0d, 0x3c).gamma_multiply(k);
-    let near = Color32::from_rgb(0x12, 0x06, 0x1e).gamma_multiply(k.max(0.6));
-    let city = Rect::from_min_max(Pos2::new(rect.left() + rect.width() * 0.40, rect.top() + rect.height() * 0.48), rect.right_bottom());
-    skyline(p, city, 31, far, PINK.gamma_multiply(0.45 * k));
-    let mid = Color32::from_rgb(0x1e, 0x08, 0x2e).gamma_multiply(k.max(0.6));
-    let low = Rect::from_min_max(Pos2::new(rect.left() + rect.width() * 0.35, rect.top() + rect.height() * 0.72), rect.right_bottom());
-    skyline(p, low, 77, mid, ORANGE.gamma_multiply(0.35 * k));
-    palm(p, Pos2::new(rect.right() - rect.width() * 0.26, rect.bottom()), rect.height() * 0.78, -0.12, near);
-    palm(p, Pos2::new(rect.right() - rect.width() * 0.05, rect.bottom()), rect.height() * 0.60, 0.10, near);
-    palm(p, Pos2::new(rect.right() - rect.width() * 0.45, rect.bottom()), rect.height() * 0.42, 0.14, near);
-    // Fade to the panel: left (behind the text) and bottom.
-    let mut mesh = egui::Mesh::default();
-    let mid = rect.left() + rect.width() * 0.62;
-    for (x, c) in [(rect.left(), PANEL), (rect.left() + rect.width() * 0.40, PANEL), (mid, Color32::from_rgba_premultiplied(0x15, 0x0c, 0x26, 120)), (rect.right(), Color32::TRANSPARENT)] {
-        mesh.colored_vertex(Pos2::new(x, rect.top()), c);
-        mesh.colored_vertex(Pos2::new(x, rect.bottom()), c);
-    }
-    for i in 0..3u32 {
-        let a = i * 2;
-        mesh.add_triangle(a, a + 1, a + 2);
-        mesh.add_triangle(a + 1, a + 2, a + 3);
-    }
-    p.add(egui::Shape::mesh(mesh));
-}
-
-/// A step's badge: its number, lit when it is the next one, or a check when done.
-pub fn step_badge(ui: &mut Ui, n: usize, done: bool, next: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+/// A quiet button: an icon and a word on dark glass; true when clicked.
+pub fn quiet_button(ui: &mut Ui, ic: Option<Icon>, label: &str) -> bool {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), semi(14.0), TEXT);
+    let lead = if ic.is_some() { 24.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + lead + 28.0, 36.0), Sense::click());
+    let t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || resp.has_focus());
     let p = ui.painter();
-    if done {
-        p.rect_filled(rect, 8.0, GOOD.gamma_multiply(0.15));
-        p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, GOOD.gamma_multiply(0.6)), egui::StrokeKind::Inside);
-        let c = rect.center();
-        p.line_segment([c + Vec2::new(-7.0, 0.0), c + Vec2::new(-2.0, 5.0)], Stroke::new(2.5_f32, GOOD));
-        p.line_segment([c + Vec2::new(-2.0, 5.0), c + Vec2::new(8.0, -6.0)], Stroke::new(2.5_f32, GOOD));
-    } else if next {
-        p.rect_filled(rect, 8.0, PINK);
-        p.text(rect.center(), Align2::CENTER_CENTER, n.to_string(), bold(16.0), Color32::WHITE);
+    p.rect_filled(rect, 9.0, lerp(CARD_HI, Color32::from_rgb(0x43, 0x2c, 0x75), t));
+    p.rect_stroke(rect, 9.0, Stroke::new(1.0_f32, lerp(EDGE, PURPLE, t)), egui::StrokeKind::Inside);
+    if let Some(ic) = ic {
+        icon(p, ic, Pos2::new(rect.left() + 22.0, rect.center().y), 15.0, lerp(DIM, TEXT, t));
+    }
+    p.galley(Pos2::new(rect.left() + 14.0 + lead, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// A step's badge: its icon, lit when it is the next one, with a check on its corner when done.
+pub fn step_badge(p: &egui::Painter, rect: Rect, ic: Icon, done: bool, next: bool) {
+    if next {
+        rounded_gradient(p, rect, 11.0, PINK, ORANGE);
     } else {
-        p.rect_filled(rect, 8.0, BG);
-        p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
-        p.text(rect.center(), Align2::CENTER_CENTER, n.to_string(), bold(16.0), TEXT);
+        p.rect_filled(rect, 11.0, CARD_HI);
+        p.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
+    }
+    icon(p, ic, rect.center(), 19.0, if next { Color32::WHITE } else { TEXT });
+    if done {
+        let c = rect.right_bottom() - Vec2::splat(4.0);
+        p.circle_filled(c, 9.5, BG);
+        p.circle_filled(c, 7.5, GOOD);
+        let tick = vec![c + Vec2::new(-3.2, 0.2), c + Vec2::new(-0.8, 2.6), c + Vec2::new(3.4, -2.4)];
+        p.add(egui::Shape::line(tick, Stroke::new(1.8_f32, BG)));
     }
 }
 
@@ -379,7 +362,7 @@ pub fn outline_button(ui: &mut Ui, label: &str) -> bool {
 
 /// The fill of a card over the backdrop: the card's color, a little see-through.
 pub fn glass() -> Color32 {
-    Color32::from_rgba_unmultiplied(0x1f, 0x13, 0x38, 215)
+    Color32::from_rgba_unmultiplied(0x18, 0x0e, 0x2d, 222)
 }
 
 /// An on/off switch; true when clicked.
@@ -400,61 +383,81 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// Pills side by side, the chosen one lit; true when the value changed.
+/// How wide [`pills`] would be with these labels.
+pub fn pills_width(ui: &Ui, labels: &[String]) -> f32 {
+    labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), semi(13.5), TEXT).size().x + PILL_PAD).sum::<f32>() + 6.0
+}
+
+const PILL_PAD: f32 = 24.0;
+
+/// Pills side by side, the chosen one lit (the light slides to it); true when the value changed.
 pub fn pills(ui: &mut Ui, choices: &[&str], value: &mut String, label: impl Fn(&str) -> String) -> bool {
+    let galleys: Vec<_> = choices.iter().map(|c| ui.painter().layout_no_wrap(label(c), semi(13.5), TEXT)).collect();
+    let width = galleys.iter().map(|g| g.size().x + PILL_PAD).sum::<f32>() + 6.0;
+    let (rect, whole) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 11.0, BG.gamma_multiply(0.85));
+    p.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
+    let mut x = rect.left() + 3.0;
+    let cells: Vec<Rect> = galleys
+        .iter()
+        .map(|g| {
+            let r = Rect::from_min_size(Pos2::new(x, rect.top() + 3.0), Vec2::new(g.size().x + PILL_PAD, 30.0));
+            x = r.right();
+            r
+        })
+        .collect();
     let mut changed = false;
-    egui::Frame::default().fill(BG).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(3)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        ui.horizontal(|ui| {
-            for c in choices {
-                let on = value.as_str() == *c;
-                let galley = ui.painter().layout_no_wrap(label(c), semi(13.5), TEXT);
-                let size = Vec2::new(galley.size().x + 22.0, 28.0);
-                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                let p = ui.painter();
-                if on {
-                    p.rect_filled(rect, 8.0, PINK);
-                } else if resp.hovered() {
-                    p.rect_filled(rect, 8.0, CARD_HI);
-                }
-                let color = if on { Color32::WHITE } else if resp.hovered() { TEXT } else { DIM };
-                p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, color);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
-                    *value = (*c).to_owned();
-                    changed = true;
-                }
-            }
-        });
-    });
+    if let Some(i) = choices.iter().position(|c| *c == value.as_str()) {
+        let l = ui.ctx().animate_value_with_time(whole.id.with("l"), cells[i].left() - rect.left(), 0.14);
+        let w = ui.ctx().animate_value_with_time(whole.id.with("w"), cells[i].width(), 0.14);
+        p.rect_filled(Rect::from_min_size(Pos2::new(rect.left() + l, cells[i].top()), Vec2::new(w, 30.0)), 9.0, PINK);
+    }
+    for (i, (c, galley)) in choices.iter().zip(galleys).enumerate() {
+        let resp = ui.interact(cells[i], whole.id.with(i), Sense::click());
+        let on = value.as_str() == *c;
+        let color = if on { Color32::WHITE } else if resp.hovered() || resp.has_focus() { TEXT } else { DIM };
+        p.galley_with_override_text_color(cells[i].center() - galley.size() / 2.0, galley, color);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+            *value = (*c).to_owned();
+            changed = true;
+        }
+    }
     changed
 }
 
-/// A big call-to-action button with a pink to orange gradient and a glow; true when clicked.
-pub fn big_button(ui: &mut Ui, label: &str, width: f32, height: f32, enabled: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), if enabled { Sense::click() } else { Sense::hover() });
+/// A big call-to-action button with a pink to orange gradient and a soft shadow of its color; true when clicked.
+pub fn big_button(ui: &mut Ui, ic: Option<Icon>, label: &str, size: Vec2, enabled: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let t = ui.ctx().animate_bool_responsive(resp.id, enabled && (resp.hovered() || resp.has_focus()));
     let p = ui.painter();
-    let hover = enabled && resp.hovered();
+    let r = (size.y * 0.27).min(16.0);
     if enabled {
-        // A soft pink glow under the button.
-        for i in 1..=6 {
-            let g = rect.expand(i as f32 * if hover { 2.2 } else { 1.6 }).translate(Vec2::new(0.0, 3.0));
-            p.rect_filled(g, height / 2.6 + i as f32 * 2.0, Color32::from_rgba_unmultiplied(0xff, 0x3d, 0x9a, if hover { 14 } else { 9 }));
-        }
-    }
-    let r = height / 2.6;
-    if enabled {
-        let (a, b) = if hover { (Color32::from_rgb(0xff, 0x55, 0xaa), Color32::from_rgb(0xff, 0x9c, 0x4a)) } else { (PINK, ORANGE) };
-        rounded_gradient(p, rect, r, a, b);
+        let blur = (size.y * 0.55) as u8;
+        let glow = Shadow { offset: [0, (size.y * 0.12) as i8], blur, spread: 0, color: PINK.gamma_multiply(0.32 + 0.28 * t) };
+        p.add(glow.as_shape(rect, CornerRadius::same(r as u8)));
+        let press = if resp.is_pointer_button_down_on() { 0.88 } else { 1.0 };
+        let a = lerp(PINK, Color32::from_rgb(0xff, 0x5c, 0xac), t).gamma_multiply(press);
+        let b = lerp(ORANGE, Color32::from_rgb(0xff, 0xa2, 0x55), t).gamma_multiply(press);
+        rounded_gradient(p, rect, r, a.to_opaque(), b.to_opaque());
     } else {
-        p.rect_filled(rect, r, CARD_HI);
+        p.rect_filled(rect, r, CARD_HI.gamma_multiply(0.9));
+        p.rect_stroke(rect, r, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
     }
     let color = if enabled { Color32::WHITE } else { DIM };
-    p.text(rect.center(), Align2::CENTER_CENTER, label, bold(height * 0.36), color);
+    let galley = p.layout_no_wrap(label.to_owned(), bold((size.y * 0.36).max(14.5)), color);
+    let mark = size.y * 0.36;
+    let lead = if ic.is_some() { mark + size.y * 0.20 } else { 0.0 };
+    let x = rect.center().x - (galley.size().x + lead) / 2.0;
+    if let Some(ic) = ic {
+        icon(p, ic, Pos2::new(x + mark / 2.0, rect.center().y), mark, color);
+    }
+    p.galley(Pos2::new(x + lead, rect.center().y - galley.size().y / 2.0), galley, color);
     enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -484,8 +487,16 @@ pub fn rounded_gradient(p: &egui::Painter, rect: Rect, r: f32, a: Color32, b: Co
         mesh.colored_vertex(*pt, at(pt.x));
     }
     let n = outline.len() as u32;
+    // A last ring, one pixel out and clear, softens the edge.
+    for pt in &outline {
+        let out = (*pt - pt.clamp(rect.min + Vec2::splat(r), rect.max - Vec2::splat(r))).normalized();
+        mesh.colored_vertex(*pt + out, Color32::TRANSPARENT);
+    }
     for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+        let j = (i + 1) % n;
+        mesh.add_triangle(0, 1 + i, 1 + j);
+        mesh.add_triangle(1 + i, 1 + n + i, 1 + j);
+        mesh.add_triangle(1 + j, 1 + n + i, 1 + n + j);
     }
     p.add(egui::Shape::mesh(mesh));
 }
@@ -503,19 +514,17 @@ pub fn chip(ui: &mut Ui, label: &str, color: Color32) {
 }
 
 /// A number card: a small title over a big value.
-pub fn stat(ui: &mut Ui, title: &str, value: &str, color: Color32, sub: &str) {
+pub fn stat(ui: &mut Ui, title: &str, value: &str, color: Color32) {
     egui::Frame::default()
-        .fill(CARD)
+        .fill(glass())
         .stroke(Stroke::new(1.0_f32, LINE))
         .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::symmetric(16, 13))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(text(title, 12.5, DIM));
-            ui.label(heading(value, 26.0, color));
-            if !sub.is_empty() {
-                ui.label(text(sub, 12.0, DIM));
-            }
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add(egui::Label::new(text(title, 12.5, DIM)).truncate());
+            ui.label(heading(value, 27.0, color));
         });
 }
 
