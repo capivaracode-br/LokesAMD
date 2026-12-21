@@ -99,9 +99,8 @@ fn find_root() -> PathBuf {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> App {
-        theme(&cc.egui_ctx);
-        let root = find_root();
+    fn new(egui_ctx: &egui::Context, root: PathBuf) -> App {
+        theme(egui_ctx);
         let mut app = App {
             root,
             page: Page::Jogar,
@@ -121,7 +120,7 @@ impl App {
             game_dir: None,
             cache_bytes: 0,
             found: system::start({
-                let ctx = cc.egui_ctx.clone();
+                let ctx = egui_ctx.clone();
                 move || ctx.request_repaint()
             }),
             picked: Default::default(),
@@ -133,10 +132,10 @@ impl App {
             confirm_update: false,
             closing: false,
             message_at: None,
-            art: scenery(&cc.egui_ctx),
+            art: scenery(egui_ctx),
             logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
                 let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
-                cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
+                egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
             }),
         };
         // LOKES_PAGE=opcoes|benchmark|logs|saves: open on that page (for a shortcut of its own).
@@ -294,9 +293,13 @@ impl App {
     }
 
     fn reload_log(&mut self) {
-        self.log = std::fs::read(self.root.join("logs").join(self.log_name))
-            .ok()
-            .map(|b| logs::parse(&String::from_utf8_lossy(&b)));
+        let path = self.root.join("logs").join(self.log_name);
+        // A session whose console was closed first left its lines in the .err beside it (launch.ps1 joins them at the end).
+        let rest = if self.log_name == "play.log" { "play.log.err" } else { "play-anterior.err" };
+        self.log = std::fs::read(&path).ok().map(|mut b| {
+            b.extend(std::fs::read(path.with_file_name(rest)).unwrap_or_default());
+            logs::parse(&String::from_utf8_lossy(&b))
+        });
     }
 
     /// Value shown for `key`: the edit, else the file's, else the default.
@@ -603,6 +606,7 @@ impl App {
             // The options, and what Lokes recommends for this PC
             let sub = match (&rec, preset) {
                 (Some(_), _) if on_rec => "Recomendado pro teu PC".to_owned(),
+                (Some((_, r)), Some(name)) if name == r.preset => format!("{name}, com ajustes teus"),
                 (Some((_, r)), Some(name)) => format!("{name} · recomendado: {}", r.preset),
                 (Some((_, r)), None) => format!("Personalizado · recomendado: {}", r.preset),
                 (None, Some(name)) => format!("Predefinição {name}"),
@@ -1381,6 +1385,13 @@ fn window_buttons(ui: &mut egui::Ui, area: Rect) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.show(ctx);
+    }
+}
+
+impl App {
+    /// One frame of the window.
+    fn show(&mut self, ctx: &egui::Context) {
         if self.closing {
             // The update script waits for this process to end before it replaces the files.
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1394,7 +1405,7 @@ impl eframe::App for App {
         // The scenery over the whole window, clear on Jogar and shaded elsewhere; it leans a little to the pointer.
         let screen = ctx.screen_rect();
         let open = ctx.animate_value_with_time(egui::Id::new("clear"), if self.page == Page::Jogar { 0.0 } else { 0.58 }, 0.25);
-        let lean = ctx.pointer_latest_pos().map_or(Vec2::ZERO, |p| (p - screen.center()) / screen.size() * 2.0);
+        let lean = ctx.pointer_latest_pos().filter(|_| screen.is_positive()).map_or(Vec2::ZERO, |p| (p - screen.center()) / screen.size() * 2.0);
         let shift = Vec2::new(
             ctx.animate_value_with_time(egui::Id::new("lean-x"), lean.x, 0.35),
             ctx.animate_value_with_time(egui::Id::new("lean-y"), lean.y, 0.35),
@@ -1434,7 +1445,8 @@ impl eframe::App for App {
                         Page::Saves => ("Saves", "Backup dos teus saves antes de testar algo novo, e de volta num clique."),
                     };
                     App::title(ui, title, sub);
-                    match self.page {
+                    // Ids of its own for each page and tab: one id under two parents breaks accesskit's tree on Windows.
+                    ui.push_id(("page", self.page as u8, self.tab), |ui| match self.page {
                         Page::Jogar => self.page_jogar(ui),
                         Page::Opcoes => self.page_opcoes(ui),
                         Page::Benchmark => {
@@ -1445,7 +1457,7 @@ impl eframe::App for App {
                         }
                         Page::Logs => self.page_logs(ui),
                         Page::Saves => self.page_saves(ui),
-                    }
+                    });
                 });
             });
         });
@@ -1473,7 +1485,18 @@ fn spark(p: &egui::Painter, area: Rect, log: &logs::Summary) {
     p.add(egui::Shape::line(points, Stroke::new(1.8_f32, PINK)));
 }
 
+/// A crash of the app writes what it was in logs\\lokes-erro.txt (the app has no console to say it in).
+fn note_crashes(root: PathBuf) {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!("Lokes {}\r\n{info}\r\n{}\r\n", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        let _ = std::fs::write(root.join("logs").join("lokes-erro.txt"), text);
+        before(info);
+    }));
+}
+
 fn main() -> eframe::Result {
+    note_crashes(find_root());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lokes")
@@ -1483,5 +1506,61 @@ fn main() -> eframe::Result {
             .with_min_inner_size([900.0, 620.0]),
         ..Default::default()
     };
-    eframe::run_native("Lokes", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Lokes", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, find_root())))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows hands the page to screen readers, recorders and the like through accesskit, whose tree panics on
+    /// an update it finds wrong: every way from one page or tab to another has to pass it.
+    #[test]
+    fn every_page_change_is_a_good_accessibility_tree() {
+        struct Quiet;
+        impl accesskit_consumer::TreeChangeHandler for Quiet {
+            fn node_added(&mut self, _: &accesskit_consumer::Node) {}
+            fn node_updated(&mut self, _: &accesskit_consumer::Node, _: &accesskit_consumer::Node) {}
+            fn focus_moved(&mut self, _: Option<&accesskit_consumer::Node>, _: Option<&accesskit_consumer::Node>) {}
+            fn node_removed(&mut self, _: &accesskit_consumer::Node) {}
+        }
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = App::new(&ctx, std::env::var_os("LOKES_TEST_PACKAGE").map_or_else(|| std::env::temp_dir().join("lokes-sem-pacote"), PathBuf::from));
+        let mut places: Vec<(Page, usize)> = (0..=options::GROUPS.len()).map(|tab| (Page::Opcoes, tab)).collect();
+        places.extend([(Page::Jogar, 0), (Page::Saves, 0), (Page::Benchmark, 0), (Page::Logs, 0)]);
+        let mut tree: Option<accesskit_consumer::Tree> = None;
+        let mut time = 0.0;
+        for from in &places {
+            for to in &places {
+                for (step, place) in [from, to, to, to].into_iter().enumerate() {
+                    (app.page, app.tab) = *place;
+                    // Then what comes and goes within a page: a notice, the save bar, the lists.
+                    let more = step == 2;
+                    app.message = more.then(|| ("aviso".to_owned(), true));
+                    app.edits = if more { vec![("vrs".to_owned(), "forte".to_owned())] } else { Vec::new() };
+                    let entry = |name: &str| manage::Entry { name: name.to_owned(), path: PathBuf::from(name), modified: 0, bytes: 1 };
+                    app.profiles = if more { vec![entry("a"), entry("b")] } else { vec![entry("b")] };
+                    app.backups = if more { vec![entry("c"), entry("d")] } else { Vec::new() };
+                    app.confirm_restore = more.then(|| PathBuf::from("c"));
+                    app.found.lock().unwrap().pc = more.then(|| system::Pc { gpu: "AMD Radeon RX 7600".to_owned(), vram_mb: 8176, ram_gb: 16, threads: 12 });
+                    app.game_dir = more.then(|| "jogo".to_owned());
+                    for _ in 0..3 {
+                        time += 0.05;
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 760.0))),
+                            time: Some(time),
+                            ..Default::default()
+                        };
+                        let out = ctx.run(input, |ctx| app.show(ctx));
+                        let update = out.platform_output.accesskit_update.expect("accesskit is on");
+                        match &mut tree {
+                            Some(tree) => tree.update_and_process_changes(update, &mut Quiet),
+                            None => tree = Some(accesskit_consumer::Tree::new(update, true)),
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

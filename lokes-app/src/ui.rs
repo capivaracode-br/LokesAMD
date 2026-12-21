@@ -93,6 +93,8 @@ fn fonts(ctx: &egui::Context) {
 
 pub fn theme(ctx: &egui::Context) {
     fonts(ctx);
+    // Dark on a light Windows too: the look below is for the theme in use.
+    ctx.set_theme(egui::Theme::Dark);
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = CARD;
@@ -192,7 +194,8 @@ pub fn scenery(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 /// is `dim` strong all over and stronger still on the left, where the text is.
 pub fn backdrop(p: &egui::Painter, rect: Rect, art: Option<&egui::TextureHandle>, shift: Vec2, dim: f32) {
     p.rect_filled(rect, 0.0, PANEL);
-    let Some(art) = art else { return };
+    // A minimized window has no size.
+    let Some(art) = art.filter(|_| rect.is_positive()) else { return };
     let (iw, ih) = (art.size_vec2().x, art.size_vec2().y);
     // A little larger than the window, so that it has room to slide.
     let scale = (rect.width() / iw).max(rect.height() / ih) * 1.03;
