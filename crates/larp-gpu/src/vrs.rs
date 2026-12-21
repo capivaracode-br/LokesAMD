@@ -5,7 +5,8 @@
 //! per tile of the render size: 2x2 where the tile's colours are all but even or what is in it moves fast, 1x1
 //! everywhere else. The title's draws of the next frame into targets of the render size take it
 //! (`crate::draw`, at each change of targets): their pixel shaders run once per 2x2 pixels in those tiles. Depth,
-//! coverage and every other pass (shadows, cube maps, the interface at the output size) are as they were.
+//! coverage and every other pass (shadows, cube maps, the interface at the output size) are as they were. Programs that
+//! cut their own pixels out (hair, leaves, fences, dithered fades) always run once per pixel ([`covering`]).
 //!
 //! RDNA 2 and later and Turing and later have the shading rate image (tier 2). Off unless `LARP_VRS` asks
 //! (`on`, `forte`: thresholds twice as wide), or the F10 menu turns it on while playing ([`ask`]).
@@ -237,6 +238,18 @@ pub(crate) fn apply(list: &ID3D12GraphicsCommandList, width: u64, height: u32) {
             list5.RSSetShadingRate(D3D12_SHADING_RATE_1X1, None);
         }
     }
+}
+
+/// Between two draws into the same targets: the map set aside (`full`: every pixel of the next draws its own) for a
+/// pipeline whose pixel program kills pixels or exports what it covers, or taken again. Such a program run once for
+/// 2x2 pixels keeps or drops the four together: a character's dark hair, all but even in brightness and so in coarse
+/// tiles, went see-through and blurred (RX 7600, forte). Where no map is set, both are full rate.
+pub(crate) fn covering(list: &ID3D12GraphicsCommandList, full: bool) {
+    let Ok(list5) = list.cast::<ID3D12GraphicsCommandList5>() else { return };
+    let image = if full { D3D12_SHADING_RATE_COMBINER_PASSTHROUGH } else { D3D12_SHADING_RATE_COMBINER_OVERRIDE };
+    let combiners = [D3D12_SHADING_RATE_COMBINER_PASSTHROUGH, image];
+    // SAFETY: an open list of a card with the map (asked while one is made), two combiners read during the call.
+    unsafe { list5.RSSetShadingRate(D3D12_SHADING_RATE_1X1, Some(combiners.as_ptr())) };
 }
 
 /// Before the layer's own work on a title list (its upscaler, its interface): full rate.

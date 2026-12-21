@@ -550,6 +550,11 @@ impl Stage {
     }
 }
 
+/// Whether the pixel stage of `stages` says itself what it covers (`Translated::covers`).
+fn covers(stages: &[Stage]) -> bool {
+    stages.iter().any(|s| s.shader.stage == "pixel" && s.translated().covers)
+}
+
 pub(crate) struct HostPipeline {
     /// A compute pipeline (else graphics).
     pub(crate) compute: bool,
@@ -572,6 +577,8 @@ pub(crate) struct HostPipeline {
     /// listing (empty for compute).
     #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
     pub(crate) state: String,
+    /// Its pixel program says itself what it covers (`Translated::covers`): drawn at full rate (`crate::vrs`).
+    pub(crate) covers: bool,
     /// The title's sample count and sample mask for it (1 and all enabled for
     /// compute): what the quad sample mask is compared with
     /// (`crate::draw::State::quad_class`).
@@ -888,6 +895,7 @@ impl HostPipeline {
                 mesh: false,
                 pso,
                 root,
+                covers: covers(&bound),
                 stages: bound,
                 name: format!("{shaders:?}"),
                 slots: 0,
@@ -945,6 +953,7 @@ impl HostPipeline {
                 mesh: true,
                 pso,
                 root,
+                covers: covers(&bound),
                 stages: bound,
                 name: format!("{shaders:?}"),
                 slots: 0,
@@ -1072,6 +1081,7 @@ impl HostPipeline {
             mesh: false,
             pso,
             root,
+            covers: covers(&bound),
             stages: bound,
             name: format!("{shaders:?}"),
             slots: g.slots(),

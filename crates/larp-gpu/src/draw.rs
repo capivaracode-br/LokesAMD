@@ -384,6 +384,9 @@ pub(crate) struct State {
     /// while both are the same they are not noted again
     /// ([`State::targets_used`]). Dropped whenever the targets are set.
     targets_noted: Option<((u64, u64), u32)>,
+    /// The draws are at full rate for a pipeline that says itself what it covers (`crate::vrs::covering`), the
+    /// shading rate map set aside.
+    rate_full: bool,
     /// The title's primitive topology (the host's may differ).
     topology: u32,
     /// What the title set that goes straight onto the host list, kept for
@@ -2494,6 +2497,7 @@ impl State {
             targets_key,
             depth_state,
             targets_noted,
+            rate_full,
             topology,
             topology_set,
             target_handles,
@@ -2554,6 +2558,7 @@ impl State {
         *targets_key = 0;
         *depth_state = 0;
         *targets_noted = None;
+        *rate_full = false;
         *topology = 0;
         *topology_set = false;
         target_handles.reuse();
@@ -2963,6 +2968,7 @@ impl State {
         self.scratch.rtvs = rtvs;
         // Lokes VRS: the shading rate map for draws into targets of the render size (`crate::vrs`).
         crate::vrs::apply(&list.list, first_size.0, first_size.1);
+        self.rate_full = false;
     }
 
     /// The bound targets for a zone's name (`crate::cardzones`): the size
@@ -3500,6 +3506,11 @@ impl State {
             // The title may release the pipeline before it submits the list.
             list.keep(&p.pso);
             list.keep(&p.root);
+        }
+        // Lokes VRS: hair, leaves and whatever else cuts its own pixels out at full rate, the rest by the map.
+        if !compute && self.rate_full != p.covers && crate::vrs::wanted() {
+            crate::vrs::covering(l, p.covers);
+            self.rate_full = p.covers;
         }
         for stage in &p.stages {
             let t = stage.translated();

@@ -133,6 +133,9 @@ pub(crate) struct Translated {
     /// A compute program's thread-group size on the console (`numthreads`;
     /// a host group runs one console group, whatever its own size).
     pub(crate) threads: Option<[u32; 3]>,
+    /// A pixel program that says itself which pixels or samples it covers ([`covers`]); true when its code is not
+    /// known.
+    pub(crate) covers: bool,
     /// Its code is a replacement's (`crate::shader_replace`), not the translation's.
     pub(crate) replaced: bool,
 }
@@ -352,6 +355,24 @@ fn depth_first(container: &[u8]) -> bool {
     })
 }
 
+/// Whether a pixel program with this depth control (`DB_SHADER_CONTROL`) says itself what it covers: it kills pixels
+/// (bit 6: hair, leaves, fences, dithered fades), turns alpha into samples (7), or exports a sample mask (8), a
+/// depth or a stencil value (0 to 2). Run once for 2x2 pixels, its one answer holds for the four: strands and leaves
+/// lose whole blocks (`crate::vrs`).
+fn covers(db_shader_control: u32) -> bool {
+    db_shader_control & (0b111 | 1 << 6 | 1 << 7 | 1 << 8) != 0
+}
+
+#[test]
+fn programs_that_kill_or_export_coverage_cover_for_themselves() {
+    // Test before the program, a z order, no exec on a failed test: nothing of coverage.
+    assert!(!covers(0));
+    assert!(!covers(1 << 12 | 1 << 4 | 1 << 9 | 1 << 11));
+    for bit in [0, 1, 2, 6, 7, 8] {
+        assert!(covers(1 << bit | 1 << 4), "bit {bit}");
+    }
+}
+
 /// The pixel stage of the quad mask variant of a pipeline that has none, for
 /// its first stage `first` (`larp_shader::emit::quad_mask_ps`): it reads
 /// nothing of the title's and stores nothing.
@@ -371,6 +392,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         stores_by_address: false,
         stores_images: false,
         threads: None,
+        covers: true,
         replaced: false,
     }));
     Some(Arc::new(Shader {
@@ -425,6 +447,11 @@ fn native_half(host: larp_shader::emit::HostShader, programs: Vec<larp_shader::N
         larp_shader::native::StageIo::Cs(cs) => Some(cs.threads),
         _ => None,
     });
+    let covers = programs.is_empty()
+        || programs.iter().any(|p| {
+            matches!((p.stage, &p.io), (HwStage::Ps, larp_shader::native::StageIo::Ps { db_shader_control, .. })
+                if covers(*db_shader_control))
+        });
     let used = programs
         .into_iter()
         .find(|p| {
@@ -435,7 +462,7 @@ fn native_half(host: larp_shader::emit::HostShader, programs: Vec<larp_shader::N
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    Translated { host, used, stores, stores_by_address, stores_images, threads, replaced: false }
+    Translated { host, used, stores, stores_by_address, stores_images, threads, covers, replaced: false }
 }
 
 /// The console's ray-tracing structure builder (`XboxBvhBuilder.dll`; its programs are the
