@@ -1,5 +1,5 @@
 # Monta a pasta pronta para jogar a partir desta arvore de codigo (larp v1.2.4-amd, branch nosso-amd):
-#   bin\larp.exe e bin\shader-replace\ da compilacao (target\release, target\shader-replace),
+#   bin\Lokes.exe (o target\release\larp.exe) e bin\shader-replace\ da compilacao (target\release, target\shader-replace),
 #   as DLLs (SDL3, runtime do VC++, D3D12, FSR, DLSS) de um pacote larp que ja funciona,
 #   e os scripts e o options.ini desta pasta (pacote\).
 #
@@ -40,7 +40,7 @@ $bin = Join-Path $saidaCheia 'bin'
 if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
 New-Item -ItemType Directory -Force $bin | Out-Null
 
-Copy-Item $exe $bin
+Copy-Item $exe (Join-Path $bin 'Lokes.exe')
 Copy-Item -Recurse $shaders (Join-Path $bin 'shader-replace')
 foreach ($item in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'dlss') {
     Copy-Item -Recurse (Join-Path $baseBin $item) $bin
@@ -57,7 +57,7 @@ if (-not (Test-Path $ini)) { Copy-Item (Join-Path $pacote 'options.ini') $ini }
 else { Write-Host "options.ini ja existia em $saidaCheia e foi mantido; o novo esta em pacote\options.ini" }
 
 $hash = (Get-FileHash $exe).Hash.Substring(0, 12).ToLowerInvariant()
-"larp.exe: Lokes (port do larp v1.2.4-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
+"bin\Lokes.exe: Lokes (port do larp v1.2.4-amd, codigo em $raiz), compilado $((Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')), sha256 $hash...
 DLLs de: $Base
 Montado em $(Get-Date -Format 'yyyy-MM-dd HH:mm') por pacote\montar-pacote.ps1" | Set-Content -Encoding utf8 (Join-Path $saidaCheia 'BUILD.txt')
 

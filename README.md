@@ -48,7 +48,7 @@ $env:RUSTFLAGS="-C target-cpu=x86-64-v3"
 cargo build --release -p larp
 ```
 
-The executable is `target\release\larp.exe`; keep `target\shader-replace` beside it. The package scripts and launcher (`launch.ps1`, `options.ini`, `series-s.cmd`) are in [`pacote/`](pacote/).
+The executable is `target\release\larp.exe` (`bin\Lokes.exe` in the package); keep `target\shader-replace` beside it. The package scripts and launcher (`launch.ps1`, `options.ini`, `series-s.cmd`) are in [`pacote/`](pacote/).
 
 The first start after a translator change rebuilds every shader once (about 20-60 minutes on a 6-core CPU). Later starts reuse the cache.
 

@@ -1,4 +1,4 @@
-# Lokes: starts the game with bin\larp.exe (Lokes, port baseado no larp v1.2.4-amd; creditos em CREDITOS.txt), in its window, and waits for it to end. Started
+# Lokes: starts the game with bin\Lokes.exe (larp.exe in older packages; Lokes, port baseado no larp v1.2.4-amd; creditos em CREDITOS.txt), in its window, and waits for it to end. Started
 # by series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand
 # on -Intro, which keeps the game's intro video.
 #
@@ -8,7 +8,7 @@
 #
 # Perfil AMD: Ryzen 5000 (Zen 3) em diante e Radeon RX 6000 (RDNA 2) em diante. dstorage_workers = auto
 # e stream_budget = auto se ajustam ao processador e a placa.
-param([switch]$Intro, [switch]$SeriesS, [string]$Bench = '', [string]$Exe = 'larp.exe')
+param([switch]$Intro, [switch]$SeriesS, [string]$Bench = '', [string]$Exe = '')
 $ErrorActionPreference = 'Stop'
 $bin = $PSScriptRoot
 $here = Split-Path -Parent $bin
@@ -18,6 +18,7 @@ if (-not (Test-Path $gameFile)) { throw 'no game-dir.txt: run configure.cmd firs
 $gameDir = (Get-Content $gameFile -TotalCount 1).Trim()
 $title = Join-Path $gameDir 'game_scarlett_master.exe'
 if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd again" }
+if (-not $Exe) { $Exe = if (Test-Path (Join-Path $bin 'Lokes.exe')) { 'Lokes.exe' } else { 'larp.exe' } }
 $exe = Join-Path $bin $Exe
 if (-not (Test-Path $exe)) { throw "no $exe" }
 

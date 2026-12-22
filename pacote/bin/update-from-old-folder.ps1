@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 $here = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path.TrimEnd('\')
 
 function Test-LarpFolder([string]$d) {
-    (Test-Path -LiteralPath (Join-Path $d 'bin\larp.exe')) -and (
+    ((Test-Path -LiteralPath (Join-Path $d 'bin\Lokes.exe')) -or (Test-Path -LiteralPath (Join-Path $d 'bin\larp.exe'))) -and (
         (Test-Path -LiteralPath (Join-Path $d 'cache')) -or (Test-Path -LiteralPath (Join-Path $d 'data')) -or
         (Test-Path -LiteralPath (Join-Path $d 'game-dir.txt')))
 }
@@ -49,7 +49,7 @@ Write-Host ''
 # Which old folder.
 if ($From) {
     $old = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\')
-    if (-not (Test-LarpFolder $old)) { throw "$old is no Larp folder (no bin\larp.exe with cache\, data\ or game-dir.txt)" }
+    if (-not (Test-LarpFolder $old)) { throw "$old is no Larp folder (no bin\Lokes.exe or bin\larp.exe with cache\, data\ or game-dir.txt)" }
 } else {
     $roots = @((Split-Path -Parent $here))
     $gp = Split-Path -Parent (Split-Path -Parent $here)
@@ -68,13 +68,13 @@ if ($From) {
     $list = @($found.Values | Sort-Object { $t = Join-Path $_.FullName 'data'; if (Test-Path -LiteralPath $t) { (Get-Item -LiteralPath $t).LastWriteTime } else { $_.LastWriteTime } } -Descending)
     if ($list.Count -eq 0) {
         Write-Host 'No older Larp folder was found next to this one, on the Desktop, in Documents or in Downloads.'
-        Write-Host 'Pick it in the window that opens (the folder that has bin\larp.exe in it).'
+        Write-Host 'Pick it in the window that opens (the folder that has bin\Lokes.exe or bin\larp.exe in it).'
         Add-Type -AssemblyName System.Windows.Forms
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dlg.Description = 'Pick your OLD Larp folder (the one with bin\larp.exe, cache and data in it)'
+        $dlg.Description = 'Pick your OLD Larp folder (the one with bin\Lokes.exe or bin\larp.exe, cache and data in it)'
         if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { Write-Host 'Nothing picked; nothing changed.'; exit 1 }
         $old = $dlg.SelectedPath.TrimEnd('\')
-        if (-not (Test-LarpFolder $old)) { throw "$old is no Larp folder (no bin\larp.exe with cache\, data\ or game-dir.txt)" }
+        if (-not (Test-LarpFolder $old)) { throw "$old is no Larp folder (no bin\Lokes.exe or bin\larp.exe with cache\, data\ or game-dir.txt)" }
     } else {
         Write-Host 'Older Larp folders found (newest first):'
         for ($i = 0; $i -lt $list.Count; $i++) {
@@ -95,7 +95,7 @@ if ($From) {
 if ($old -ieq $here) { throw 'that is this folder: pick the OLD one' }
 
 # Neither copy of larp may be running.
-$running = Get-Process larp -ErrorAction SilentlyContinue | Where-Object {
+$running = Get-Process larp, Lokes -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and ($_.Path.StartsWith($old + '\', 'OrdinalIgnoreCase') -or $_.Path.StartsWith($here + '\', 'OrdinalIgnoreCase')) }
 if ($running) { throw 'larp is still running from one of the two folders: close the game first' }
 

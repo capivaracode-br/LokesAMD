@@ -65,7 +65,7 @@ pub const GROUPS: &[Group] = &[
             Spec { key: "alias_reuse", label: "Reuso de memória (alias)", help: "Correção trazida do Clancy.", kind: Kind::Choice(ON_OFF), default: "on" },
             Spec { key: "dstorage_workers", label: "Threads do DirectStorage", help: "default, auto ou um número de 1 a 64.", kind: Kind::Text, default: "auto" },
             Spec { key: "dstorage_staging_mb", label: "Staging do DirectStorage (MB)", help: "default ou de 16 a 512.", kind: Kind::Text, default: "default" },
-            Spec { key: "log_memoria", label: "Log de memória", help: "Só num larp.exe de diagnóstico.", kind: Kind::Choice(ON_OFF), default: "off" },
+            Spec { key: "log_memoria", label: "Log de memória", help: "Só num Lokes.exe de diagnóstico.", kind: Kind::Choice(ON_OFF), default: "off" },
         ],
     },
     Group {

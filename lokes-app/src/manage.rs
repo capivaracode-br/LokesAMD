@@ -215,7 +215,7 @@ try {{
     $src = Join-Path $tmp 'x'
     $inner = Get-ChildItem $src -Directory
     if ($inner.Count -eq 1 -and -not (Test-Path (Join-Path $src 'Lokes.exe'))) {{ $src = $inner[0].FullName }}
-    if (-not (Test-Path (Join-Path $src 'bin\larp.exe'))) {{ throw 'o zip nao parece um pacote do Lokes (sem bin\larp.exe)' }}
+    if (-not ((Test-Path (Join-Path $src 'bin\Lokes.exe')) -or (Test-Path (Join-Path $src 'bin\larp.exe')))) {{ throw 'o zip nao parece um pacote do Lokes (sem bin\Lokes.exe)' }}
     # O que e do jogador fica como esta.
     $keep = @('data', 'cache', 'logs', 'bench', 'backups', 'profiles', 'virage', 'options.ini', 'controls.ini', 'game-dir.txt')
     Get-ChildItem $src | Where-Object {{ $keep -notcontains $_.Name }} | ForEach-Object {{
