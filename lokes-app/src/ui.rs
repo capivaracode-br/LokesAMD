@@ -211,6 +211,128 @@ pub fn backdrop(p: &egui::Painter, rect: Rect, art: Option<&egui::TextureHandle>
     hgradient(p, left, &[shade(0.72), shade(0.60), shade(0.34), shade(0.0)]);
 }
 
+/// Light added over what is there (a premultiplied color with no alpha).
+fn light(c: Color32, k: f32) -> Color32 {
+    let m = |v: u8| (f32::from(v) * k.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_premultiplied(m(c.r()), m(c.g()), m(c.b()), 0)
+}
+
+/// One soft light of [`aurora`]: its color and strength, its place and size as parts of the window, how far it
+/// drifts, and how fast (radians a second).
+struct Glow(Color32, f32, [f32; 2], [f32; 2], [f32; 2], [f32; 2]);
+
+const GLOWS: [Glow; 5] = [
+    Glow(PINK, 0.34, [0.30, 0.10], [0.34, 0.42], [0.22, 0.12], [0.31, 0.23]),
+    Glow(PURPLE, 0.42, [0.62, 0.30], [0.40, 0.50], [0.26, 0.20], [0.23, 0.37]),
+    Glow(CYAN, 0.20, [0.45, 0.85], [0.36, 0.34], [0.34, 0.12], [0.27, 0.19]),
+    Glow(ORANGE, 0.20, [0.90, 0.60], [0.28, 0.36], [0.12, 0.24], [0.17, 0.29]),
+    Glow(PINK, 0.26, [0.08, 0.88], [0.32, 0.38], [0.14, 0.16], [0.21, 0.33]),
+];
+
+/// The color the glows add at `at` (parts of the window) at time `t`.
+fn glow_at(at: [f32; 2], t: f32, strength: f32) -> Color32 {
+    let mut sum = [0.0_f32; 3];
+    for (i, Glow(c, k, place, size, drift, speed)) in GLOWS.iter().enumerate() {
+        let turn = i as f32 * 1.9;
+        let x = (at[0] - place[0] - drift[0] * (t * speed[0] + turn).sin()) / size[0];
+        let y = (at[1] - place[1] - drift[1] * (t * speed[1] + turn * 1.7).cos()) / size[1];
+        let breath = 0.82 + 0.18 * (t * 0.45 + turn).sin();
+        let k = k * strength * breath * (-(x * x + y * y) * 1.6).exp();
+        for (s, v) in sum.iter_mut().zip([c.r(), c.g(), c.b()]) {
+            *s += f32::from(v) * k;
+        }
+    }
+    let [r, g, b] = sum.map(|v| v.min(255.0).round() as u8);
+    Color32::from_rgba_premultiplied(r, g, b, 0)
+}
+
+/// Slow colored lights over the scenery at time `t`: a coarse grid the card blends between.
+pub fn aurora(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
+    if !rect.is_positive() {
+        return;
+    }
+    let (nx, ny) = (28_u32, 18_u32);
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let at = [i as f32 / nx as f32, j as f32 / ny as f32];
+            mesh.colored_vertex(rect.min + rect.size() * Vec2::new(at[0], at[1]), glow_at(at, t, strength));
+        }
+    }
+    for j in 0..ny {
+        for i in 0..nx {
+            let a = j * (nx + 1) + i;
+            mesh.add_triangle(a, a + 1, a + nx + 1);
+            mesh.add_triangle(a + 1, a + nx + 1, a + nx + 2);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Stars that twinkle in the sky left of the palms, and a shooting one now and then.
+pub fn stars(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
+    if !rect.is_positive() {
+        return;
+    }
+    let sky = Rect::from_min_max(rect.min + rect.size() * Vec2::new(0.19, 0.01), rect.min + rect.size() * Vec2::new(0.68, 0.40));
+    let part = |n: u32, k: u32| (n.wrapping_mul(k).wrapping_add(k >> 3) % 9973) as f32 / 9973.0;
+    for n in 1..=46_u32 {
+        let at = sky.min + sky.size() * Vec2::new(part(n, 7_919), part(n, 104_729));
+        let k = (0.5 + 0.5 * (t * (0.6 + 1.6 * part(n, 3_571)) + n as f32).sin()).powi(3) * strength;
+        p.circle_filled(at, 0.8 + 0.9 * part(n, 15_485), light(Color32::WHITE, 0.85 * k));
+    }
+    const EVERY: f32 = 11.0;
+    let (turn, age) = ((t / EVERY).floor() as u32, t.rem_euclid(EVERY));
+    if turn > 0 && age < 0.9 {
+        let go = age / 0.9;
+        let from = sky.min + sky.size() * Vec2::new(0.10 + 0.55 * part(turn, 6_007), 0.05 + 0.30 * part(turn, 2_741));
+        let way = Vec2::new(0.93, 0.36);
+        let head = from + way * (rect.width() * 0.26 * go);
+        let k = (go * std::f32::consts::PI).sin() * strength;
+        let side = Vec2::new(-way.y, way.x) * 1.2;
+        let mut tail = egui::Mesh::default();
+        tail.colored_vertex(head + side, light(Color32::WHITE, 0.9 * k));
+        tail.colored_vertex(head - side, light(Color32::WHITE, 0.9 * k));
+        tail.colored_vertex(head - way * 110.0, light(PINK, 0.0));
+        tail.add_triangle(0, 1, 2);
+        p.add(egui::Shape::mesh(tail));
+        p.circle_filled(head, 1.6, light(Color32::WHITE, k));
+    }
+}
+
+/// The animations' clock, kept by [`crate::App`]: it stands still while the game runs or the window is behind another.
+pub fn clock(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::new("clock"))).unwrap_or(0.0)
+}
+
+pub fn set_clock(ctx: &egui::Context, t: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("clock"), t));
+}
+
+/// A band of light that crosses `rect` from left to right every few seconds, within its round corners.
+fn sheen(p: &egui::Painter, rect: Rect, r: f32, t: f32) {
+    const EVERY: f32 = 4.5;
+    let go = t.rem_euclid(EVERY) / 1.1;
+    if go >= 1.0 {
+        return;
+    }
+    let (half, lean) = (rect.height() * 0.55, rect.height() * 0.35);
+    let (left, right) = (rect.left() + r, rect.right() - r);
+    let x = left - half + (right - left + 2.0 * half) * go;
+    let k = 0.42 * (go * std::f32::consts::PI).sin();
+    let mut mesh = egui::Mesh::default();
+    for (dx, k) in [(-half, 0.0), (0.0, k), (half, 0.0)] {
+        mesh.colored_vertex(Pos2::new(x + dx + lean, rect.top()), light(Color32::WHITE, k));
+        mesh.colored_vertex(Pos2::new(x + dx - lean, rect.bottom()), light(Color32::WHITE, k));
+    }
+    for a in [0, 2] {
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 2, a + 3);
+    }
+    let inside = Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(right, rect.bottom()));
+    p.with_clip_rect(inside.intersect(p.clip_rect())).add(egui::Shape::mesh(mesh));
+}
+
 /// The icons, drawn as lines so that they look the same on every Windows.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
@@ -440,14 +562,19 @@ pub fn big_button(ui: &mut Ui, ic: Option<Icon>, label: &str, size: Vec2, enable
     let t = ui.ctx().animate_bool_responsive(resp.id, enabled && (resp.hovered() || resp.has_focus()));
     let p = ui.painter();
     let r = (size.y * 0.27).min(16.0);
+    // The page's main button breathes and catches the light.
+    let (tall, now) = (size.y >= 50.0, clock(ui.ctx()));
     if enabled {
         let blur = (size.y * 0.55) as u8;
-        let glow = Shadow { offset: [0, (size.y * 0.12) as i8], blur, spread: 0, color: PINK.gamma_multiply(0.32 + 0.28 * t) };
+        let glow = Shadow { offset: [0, (size.y * 0.12) as i8], blur, spread: 0, color: PINK.gamma_multiply(0.32 + 0.28 * t + if tall { 0.12 * (now * 1.6).sin() } else { 0.0 }) };
         p.add(glow.as_shape(rect, CornerRadius::same(r as u8)));
         let press = if resp.is_pointer_button_down_on() { 0.88 } else { 1.0 };
         let a = lerp(PINK, Color32::from_rgb(0xff, 0x5c, 0xac), t).gamma_multiply(press);
         let b = lerp(ORANGE, Color32::from_rgb(0xff, 0xa2, 0x55), t).gamma_multiply(press);
         rounded_gradient(p, rect, r, a.to_opaque(), b.to_opaque());
+        if tall {
+            sheen(p, rect, r, now);
+        }
     } else {
         p.rect_filled(rect, r, CARD_HI.gamma_multiply(0.9));
         p.rect_stroke(rect, r, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
@@ -537,4 +664,28 @@ pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, LINE);
     ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_glows_move_and_never_hide_the_text() {
+        let mut seen = std::collections::HashSet::new();
+        for step in 0..600 {
+            let t = step as f32 * 0.5;
+            for (i, j) in (0..9).flat_map(|i| (0..9).map(move |j| (i, j))) {
+                let c = glow_at([i as f32 / 8.0, j as f32 / 8.0], t, 1.0);
+                assert_eq!(c.a(), 0, "light added, nothing covered");
+                // Rec. 709 weights: well under the text's own light.
+                let y = 0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b());
+                assert!(y < 110.0, "{y} at {i},{j}, {t} s");
+                if (i, j) == (4, 4) {
+                    seen.insert(c.to_array());
+                }
+            }
+        }
+        assert!(seen.len() > 100);
+    }
 }

@@ -41,6 +41,10 @@ struct App {
     page: Page,
     message: Option<(String, bool)>,
     running: Option<Running>,
+    /// The open page and tab, and when they opened: a page fades in.
+    opened: (Page, usize, Instant),
+    /// When the animations' clock last moved.
+    ticked: Instant,
     last_exit: Option<String>,
     series_s: bool,
     intro: bool,
@@ -106,6 +110,8 @@ impl App {
             page: Page::Jogar,
             message: None,
             running: None,
+            opened: (Page::Jogar, 0, Instant::now()),
+            ticked: Instant::now(),
             last_exit: None,
             series_s: true,
             intro: false,
@@ -399,7 +405,8 @@ impl App {
         let below = at.y + g.size().y;
         p.galley(at, g, Color32::WHITE);
         let tag = Rect::from_min_size(Pos2::new(at.x, below + 2.0), Vec2::new(100.0, 20.0));
-        rounded_gradient(p, tag, 6.0, PINK, ORANGE);
+        let turn = 0.5 + 0.5 * (clock(ui.ctx()) * 0.8).sin();
+        rounded_gradient(p, tag, 6.0, lerp(PINK, ORANGE, turn), lerp(ORANGE, PINK, turn));
         p.text(tag.center(), egui::Align2::CENTER_CENTER, "AMD EDITION", bold(11.5), Color32::WHITE);
         ui.add_space(24.0);
         let pages = [
@@ -1402,6 +1409,17 @@ impl App {
             // Once a second, for the clock: the game has the card to itself.
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        // The lights behind the window move at 30 frames a second, only while it is in front and nothing runs.
+        let step = std::mem::replace(&mut self.ticked, Instant::now()).elapsed().min(Duration::from_millis(100)).as_secs_f32();
+        let lively = self.running.is_none() && ctx.input(|i| i.focused && !i.viewport().minimized.unwrap_or(false));
+        let now = clock(ctx) + if lively { step } else { 0.0 };
+        set_clock(ctx, now);
+        if lively {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if (self.opened.0, self.opened.1) != (self.page, self.tab) {
+            self.opened = (self.page, self.tab, Instant::now());
+        }
         // The scenery over the whole window, clear on Jogar and shaded elsewhere; it leans a little to the pointer.
         let screen = ctx.screen_rect();
         let open = ctx.animate_value_with_time(egui::Id::new("clear"), if self.page == Page::Jogar { 0.0 } else { 0.58 }, 0.25);
@@ -1410,7 +1428,10 @@ impl App {
             ctx.animate_value_with_time(egui::Id::new("lean-x"), lean.x, 0.35),
             ctx.animate_value_with_time(egui::Id::new("lean-y"), lean.y, 0.35),
         );
-        backdrop(&ctx.layer_painter(egui::LayerId::background()), screen, self.art.as_ref(), shift, open);
+        let behind = ctx.layer_painter(egui::LayerId::background());
+        backdrop(&behind, screen, self.art.as_ref(), shift, open);
+        aurora(&behind, screen, now, 0.85 - 0.30 * open / 0.58);
+        stars(&behind, screen, now, 1.0 - 0.5 * open / 0.58);
         egui::SidePanel::left("nav")
             .exact_width(232.0)
             .resizable(false)
@@ -1446,6 +1467,12 @@ impl App {
                     };
                     App::title(ui, title, sub);
                     // Ids of its own for each page and tab, so that no state goes from one to another.
+                    const FADE: f32 = 0.20;
+                    let shown = (self.opened.2.elapsed().as_secs_f32() / FADE).min(1.0);
+                    if shown < 1.0 {
+                        ctx.request_repaint();
+                        ui.set_opacity(0.25 + 0.75 * shown);
+                    }
                     ui.push_id(("page", self.page as u8, self.tab), |ui| match self.page {
                         Page::Jogar => self.page_jogar(ui),
                         Page::Opcoes => self.page_opcoes(ui),
