@@ -29,7 +29,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; frame_generator = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'; anisotropia = 'jogo'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -69,6 +69,7 @@ Check 'turbo' 'off|on|\d{2}' 'off, on or a frame rate (15 to 99)'
 Check 'resolucao_dinamica' 'off|\d{2}' 'off or a frame rate (15 to 60)'
 Check 'raio_x' 'off|on' 'off or on'
 Check 'chuva' 'off|on' 'off or on'
+Check 'anisotropia' 'jogo|8|16' 'jogo, 8 or 16'
 Check 'frame_generation_min' 'off|\d{1,2}' 'off or a frame rate (10 to 60)'
 Check 'perfil_grafico' 'auto|leve|console|menu' 'auto, leve, console or menu'
 Check 'trainer' 'off|on' 'off or on'
@@ -171,6 +172,7 @@ switch ($opt['nitidez']) {
 if ($opt['nitidez_vetores'] -eq 'invertido') { $env:LARP_MVFG_OFF = 'mvflip' }
 # Tecnologias do Lokes: VRS (sombreamento variavel), resolucao dinamica, Raio-X (tempo de cada etapa na placa).
 if ($opt['vrs'] -ne 'off') { $env:LARP_VRS = $opt['vrs'] }
+if ($opt['anisotropia'] -ne 'jogo') { $env:LARP_ANISO = $opt['anisotropia'] }
 if ($opt['turbo'] -ne 'off') { $env:LARP_LOKES_TURBO = $opt['turbo'] }
 if ($opt['resolucao_dinamica'] -ne 'off') { $env:LARP_DRS = $opt['resolucao_dinamica'] }
 if ($opt['raio_x'] -eq 'on') { $env:LARP_CARD_TIMES = '1' }
