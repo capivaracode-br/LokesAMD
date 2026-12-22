@@ -27,7 +27,7 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 | **Refusal gate** | With the streaming pool full, the millions of asks a minute that cannot fit are refused before the title's lock is taken | on by default |
 | **VRAM reservation** (1.1) | On cards up to 10 GB the title's memory is reserved with Windows, which moves it off the card last (from Clancy 1.10) | on by default (`LARP_VRAM_RESERVE=0`) |
 | **Present queue** (1.1) | With frame generation, generated pictures are shown from a high-priority queue of their own instead of waiting behind the title's next frame | on with frame generation (`LARP_PRESENT_QUEUE=0`) |
-| **Frame generation up to 10x** (1.1) | 2x through AMD's FSR; 3x to 10x through MVFG, larp's own generator that runs on any card. 8x and 10x are experimental and only make sense on a display of 240 Hz or more: testers wanted | `frame_generation = 4x`, `frame_generator = auto` |
+| **Frame generation up to 6x** (1.1) | 2x through AMD's FSR; 3x to 6x through MVFG, larp's own generator that runs on any card | `frame_generation = 4x`, `frame_generator = auto` |
 | **Lokes panel and F10** (1.1) | F9: a full size with the Lokes section, a Limit row (Shaders, VRAM, GPU or CPU) and CPU use. F10: VRS, Nitidez and Modo Turbo change while playing; "Record 60 s of fps" writes `logs\lokes-fps-*.csv` | F9 / F10 |
 | **Launcher** (1.1) | Recommended settings for your PC, save backups and restore, option profiles, update in one click | `Lokes.exe` |
 | Tuned defaults | Stream budget by VRAM size, low-RAM mode on 16 GB PCs, recording thread priority, fat LTO + x86-64-v3 build | automatic |
