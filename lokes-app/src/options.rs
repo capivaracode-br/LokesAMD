@@ -44,8 +44,8 @@ pub const GROUPS: &[Group] = &[
         title: "Imagem",
         specs: &[
             Spec { key: "upscaler_mode", label: "Modo do upscaler", help: "Menu do jogo deixa o F10 decidir.", kind: Kind::Choice(&["auto", "menu", "native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"]), default: "auto" },
-            Spec { key: "frame_generation", label: "Geração de quadros", help: "Desligado mostra só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
-            Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 6x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
+            Spec { key: "frame_generation", label: "Geração de quadros", help: "Desligado mostra só quadros reais; 2x usa o FSR; 3x ou mais usam o MVFG. 8x e 10x são experimentais, para monitores de 240 Hz ou mais: acima da taxa do monitor nada aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x", "5x", "6x", "8x", "10x"]), default: "auto" },
+            Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 10x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
             Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "Leve: o recomendado abaixo de 10 GB. Console: sombras, reflexos e névoa como no Xbox.", kind: Kind::Choice(&["auto", "leve", "console", "menu"]), default: "auto" },
             Spec { key: "anisotropia", label: "Filtro anisotrópico", help: "Asfalto e chão nítidos ao longe. O jogo usa 4x. A primeira partida depois de mudar demora mais. Só AMD.", kind: Kind::Choice(&["jogo", "8", "16"]), default: "jogo" },

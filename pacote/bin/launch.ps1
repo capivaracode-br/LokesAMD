@@ -55,7 +55,7 @@ Check 'fsr_fg_version' 'default|3\.1|4\.0|[34]\.[0-9]+\.[0-9]+' 'default, 3.1, 4
 Check 'audio_gain' 'default|[0-4](\.[0-9]+)?' 'default or a number from 0 to 4 (as 0.7)'
 Check 'audio_convolve' 'off|on' 'off or on'
 Check 'upscaler_mode' 'auto|menu|native|ultra_quality|quality|balanced|performance|ultra_performance' 'auto, menu, native, ultra_quality, quality, balanced, performance or ultra_performance'
-Check 'frame_generation' 'auto|menu|off|2x|3x|4x|5x|6x' 'auto, menu, off, 2x, 3x, 4x, 5x or 6x'
+Check 'frame_generation' 'auto|menu|off|2x|3x|4x|5x|6x|8x|10x' 'auto, menu, off, 2x, 3x, 4x, 5x, 6x, 8x or 10x'
 Check 'frame_generator' 'auto|fsr|mvfg' 'auto, fsr or mvfg'
 Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels down)'
 Check 'coherent_views' 'off|on|default' 'off, on or default'
@@ -148,10 +148,10 @@ if ($opt['antilag2'] -eq 'on') { $env:LARP_ANTILAG2 = '1' }
 $scale = @{ native = '1'; ultra_quality = '0.77'; quality = '0.6667'; balanced = '0.58'; performance = '0.5'; ultra_performance = '0.3334' }
 if ($opt['upscaler_mode'] -ne 'menu') { $env:LARP_UPSCALER_SCALE = $scale[$opt['upscaler_mode']] }
 if ($opt['frame_generation'] -ne 'menu') { $env:LARP_FRAME_GENERATION = $opt['frame_generation'] }
-# frame_generator: o FSR da AMD gera 1 quadro (2x); 3x a 6x so o MVFG, o gerador do proprio larp (roda em qualquer
+# frame_generator: o FSR da AMD gera 1 quadro (2x); 3x a 10x so o MVFG, o gerador do proprio larp (roda em qualquer
 # placa, sem runtime da AMD nem da NVIDIA). auto: FSR em 2x, MVFG acima.
 $gen = $opt['frame_generator']
-if ($gen -eq 'auto' -and $opt['frame_generation'] -match '^[3-6]x$') { $gen = 'mvfg' }
+if ($gen -eq 'auto' -and $opt['frame_generation'] -match '^([3-68]|10)x$') { $gen = 'mvfg' }
 if ($gen -ne 'auto') { $env:LARP_FRAME_GENERATOR = $gen }
 if ($opt['texture_detail'] -ne 'menu') { $env:LARP_TEXTURE_DETAIL = if ($opt['texture_detail'] -eq 'full') { '0' } else { $opt['texture_detail'] } }
 # coherent_views: off (o padrao deste pacote) traduz sem as views coerentes que a v1.2.4 liga em AMD;

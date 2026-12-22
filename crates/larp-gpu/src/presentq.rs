@@ -24,7 +24,7 @@
 //! too ([`idle`]).
 //!
 //! On (`auto`, unset) where frame generation is asked for at the start (`LARP_FRAME_GENERATION` 2x to
-//! 6x, or 1 to 5), not with Streamline (its swap chain is its proxy's, on its queue) and not on Wine;
+//! 10x, or 1 to 10), not with Streamline (its swap chain is its proxy's, on its queue) and not on Wine;
 //! `1` on whatever is asked, `0` off. Off: the swap chain on the graphics queue, as always.
 
 use std::sync::{Mutex, OnceLock};
@@ -60,12 +60,12 @@ fn decide(asked: Option<&str>, generation: Option<&str>, streamline: bool, wine:
     }
 }
 
-/// `LARP_FRAME_GENERATION` asks for generated frames: 2x to 6x, or a count 1 to 5.
+/// `LARP_FRAME_GENERATION` asks for generated frames: 2x to 10x, or a number 1 to 10.
 fn asks_frames(value: &str) -> bool {
     let v = value.trim().to_ascii_lowercase();
     match v.strip_suffix('x') {
-        Some(n) => n.parse::<u32>().is_ok_and(|n| (2..=6).contains(&n)),
-        None => v.parse::<u32>().is_ok_and(|n| (1..=5).contains(&n)),
+        Some(n) => n.parse::<u32>().is_ok_and(|n| (2..=10).contains(&n)),
+        None => v.parse::<u32>().is_ok_and(|n| (1..=10).contains(&n)),
     }
 }
 
@@ -321,7 +321,8 @@ mod tests {
         assert!(!decide(Some("auto"), Some("4x"), false, true));
         assert!(decide(Some("1"), None, false, false));
         assert!(!decide(Some("off"), Some("4x"), false, false));
-        assert!(!asks_frames("7x"));
+        assert!(asks_frames("10x"));
+        assert!(!asks_frames("11x"));
         assert!(!asks_frames("1x"));
     }
 }

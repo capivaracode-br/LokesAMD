@@ -23,7 +23,7 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
                      Resizable BAR / Smart Access Memory ligado na BIOS)
   Portao de recusas  pedidos de streaming que nao cabem sao recusados sem travar o jogo
   Guarda de VRAM     passou do limite da placa: texturas um nivel abaixo ate sobrar espaco
-  Nitidez            anti-ghosting nos quadros gerados, do FSR e (1.1) do MVFG 2x a 6x (nitidez = on)
+  Nitidez            anti-ghosting nos quadros gerados, do FSR e (1.1) do MVFG 2x a 10x (nitidez = on)
   VRS                sombreamento variavel por contraste e movimento (vrs = on/forte, desligado)
                      (1.1: cabelo, folhas e grades sempre em resolucao cheia)
   Modo Turbo         (1.1) segura um FPS real (turbo = 25/30/40/60): liga o VRS quando cai e volta
@@ -36,7 +36,7 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
                      prioridade e nao esperam o proximo quadro do jogo (LARP_PRESENT_QUEUE=0 desliga)
   Blocos pequenos    (1.1) em placas de ate 10 GB, a memoria da placa e reservada em blocos menores, que
                      voltam ao Windows quando esvaziam (LARP_SMALL_HEAPS=0 desliga)
-  Geracao de quadros (1.1) frame_generation 2x a 6x: 2x pelo FSR da AMD; 3x ou mais pelo MVFG, o
+  Geracao de quadros (1.1) frame_generation 2x a 10x (8x e 10x experimentais, pra 240 Hz ou mais): 2x pelo FSR da AMD; 3x ou mais pelo MVFG, o
                      gerador do proprio larp (frame_generator = auto, fsr ou mvfg), que faz os quadros
                      lado a lado, com menos paradas da placa (LARP_MVFG_TOGETHER=0 desliga)
 

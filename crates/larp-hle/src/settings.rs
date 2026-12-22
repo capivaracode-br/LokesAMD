@@ -292,6 +292,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             "5" => Some(4.0),
             "6" => Some(5.0),
+            "8" => Some(7.0),
+            "10" => Some(9.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`) or shorthand (`1440p`).

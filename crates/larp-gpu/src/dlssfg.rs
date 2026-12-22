@@ -104,7 +104,7 @@ use crate::object::This;
 /// `NVSDK_NGX_Feature_FrameGeneration`.
 const NGX_FEATURE_FRAME_GENERATION: i32 = 11;
 
-/// The most frames generated to one of the title's (a 6x rate).
+/// The most frames NVIDIA's generation makes to one of the title's (a 6x rate).
 const MOST_GENERATED: u32 = 5;
 
 /// The state our input copies are in between the lists that use them.
@@ -258,7 +258,7 @@ pub fn offered() -> Result<(Generator, u32), String> {
 /// any thread at any time; taken at the title's next present. What will be
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
 pub fn ask(count: u32) -> u32 {
-    ASKED.store(count.min(MOST_GENERATED), Relaxed);
+    ASKED.store(count.min(crate::mvfg::MOST), Relaxed);
     wanted().1
 }
 
@@ -2661,7 +2661,7 @@ fn clamp_step(step: Duration) -> Duration {
 /// `present()` queues `Shown::Kept` at `interval * each / (each + 1)` after the
 /// title's present, and `pacer()` adds the anchor shift to every waiting entry.
 /// Capping the shift at `interval / (each + 1)` minus a small margin keeps
-/// `Kept` strictly ahead of the next title present at 2x, 3x, and 4x.
+/// `Kept` strictly ahead of the next title present at every multiplier.
 fn anchor_wait_cap(interval: Duration, each: u32) -> Duration {
     let slot = interval / (each.max(1) + 1);
     let margin = Duration::from_millis(1).min(slot / 4);
@@ -2851,7 +2851,7 @@ fn pacer() {
         // millisecond; waited for and shifted by at most `anchor_wait_cap`
         // (`interval / (each + 1) - margin`), so the title's own picture
         // (`Kept`, queued at `interval * each / (each + 1)`) always stays
-        // strictly ahead of its next present across 2x, 3x, and 4x.
+        // strictly ahead of its next present at every multiplier.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
@@ -2956,7 +2956,7 @@ pub(crate) fn report(frames: f64) {
 /// five), for Streamline's frame generation (`crate::slfg`), which says
 /// itself what the card gives.
 pub(crate) fn asked_count() -> u32 {
-    asked()
+    asked().min(MOST_GENERATED)
 }
 
 /// A frame's inputs for Streamline's frame generation: the copies of its
@@ -3117,7 +3117,7 @@ mod pacing_tests {
             Duration::from_micros(66_667),
             Duration::from_millis(160),
         ] {
-            for each in 1..=3 {
+            for each in 1..=crate::mvfg::MOST {
                 let step = interval / (each + 1);
                 let cap = anchor_wait_cap(interval, each);
                 let kept_at = step * each + cap;
