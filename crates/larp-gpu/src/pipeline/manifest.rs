@@ -5,8 +5,8 @@
 //! describing its host pipeline (`HostPipeline::new`) to learn that name.
 //!
 //! A blob's name is a hash of the host description, which follows from the
-//! title pipeline's key only for one build of everything between them: the
-//! executable (translator, root signatures, the host's description of the
+//! title pipeline's key only for one version of everything between them: the
+//! code ([`CODE`]: translator, root signatures, the host's description of the
 //! state), the translation's settings ([`translation_settings`]), the
 //! shader replacements, the driver, the static samplers' places
 //! (`super::samplers`), the host's D3D12 runtime and the environment's
@@ -39,6 +39,11 @@ use std::sync::{Mutex, OnceLock};
 
 const FILE: &str = "warm-manifest-v1.bin";
 const MAGIC: &[u8; 8] = b"VICMAN01";
+/// The code a description follows from, hashed by `build.rs` (`pipeline_code`). Not the executable: it changes with
+/// any line of the layer, and each new one had every pipeline described again (90,000 of them, minutes) to find the
+/// same blobs. Were a file left out by mistake, an entry would name an older blob: its pipeline is made when it is
+/// first drawn with, and never wrong.
+const CODE: &str = env!("LARP_PIPELINE_CODE");
 /// The first of the identity's parts: a change of the format or of what a
 /// name follows from changes it.
 const VERSION: &[u8] = b"warm-manifest-v1";
@@ -280,7 +285,7 @@ fn state(loaded: &Loaded) -> std::sync::MutexGuard<'_, State> {
 
 /// Reads the manifest of this build, if it is on (`make::listed`, before
 /// the listed pipelines are queued; until then every pipeline is made as
-/// without one). Hashes the executable, on the calling thread.
+/// without one).
 pub(crate) fn load() {
     if MANIFEST.get().is_some() {
         return;
@@ -295,7 +300,7 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
+    let identity = identity_now(dir);
     let path = dir.join(FILE);
     let (entries, found) = match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, &identity) {
@@ -506,11 +511,11 @@ fn to_hex(bytes: &[u8; 16]) -> String {
 struct Parts {
     /// The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
     dir: Vec<u8>,
-    /// The executable's hash: the translator, the host's description of a
-    /// pipeline and every other compiled part.
-    exe: [u8; 32],
+    /// [`CODE`]'s hash: the translator, the host's description of a pipeline
+    /// and every other part of the layer they may use.
+    code: [u8; 32],
     /// The translation's settings ([`translation_settings`]); its sources
-    /// are in [`Parts::exe`].
+    /// are in [`Parts::code`].
     translation: [u8; 32],
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
@@ -537,7 +542,7 @@ impl Parts {
         };
         part(VERSION);
         part(&self.dir);
-        part(&self.exe);
+        part(&self.code);
         part(&self.translation);
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
@@ -558,19 +563,12 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
-fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
-    let exe = match exe_hash() {
-        Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!(error = %e, "pipeline warm manifest: off, the executable cannot be read");
-            return None;
-        }
-    };
+/// This run's identity.
+fn identity_now(dir: &Path) -> [u8; IDENTITY] {
     let host = crate::host::host();
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
-        exe,
+        code: *blake3::hash(CODE.as_bytes()).as_bytes(),
         translation: translation_settings(),
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
@@ -581,7 +579,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
-    Some(parts.identity())
+    parts.identity()
 }
 
 /// The settings a translation runs with, as the shader cache's identity
@@ -594,8 +592,8 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`larp_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
 /// hashes the same settings, by the same accessors, the switches by name
 /// whatever their prefix, so none is left to [`blob_env`]; the sources, that
-/// file are in the executable's hash
-/// ([`Parts::exe`]). Not `build`'s hash itself: that file is left as it is.
+/// file are in the code's hash
+/// ([`Parts::code`]). Not `build`'s hash itself: that file is left as it is.
 /// An input added to `build` is to be added here.
 fn translation_settings() -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
@@ -624,13 +622,6 @@ fn translation_settings() -> [u8; 32] {
         }
     }
     *hash.finalize().as_bytes()
-}
-
-fn exe_hash() -> io::Result<[u8; 32]> {
-    let file = File::open(std::env::current_exe()?)?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(file)?;
-    Ok(*hash.finalize().as_bytes())
 }
 
 /// The loaded module `name`: its path, size and modification time, or that
@@ -695,7 +686,7 @@ mod tests {
     fn parts() -> Parts {
         Parts {
             dir: b"C:/cache/pipelines/blobs-windows-v1-x".to_vec(),
-            exe: [1; 32],
+            code: [1; 32],
             translation: [2; 32],
             diagnostics: false,
             replacements: [3; 32],
@@ -712,7 +703,7 @@ mod tests {
         type Flip = fn(&mut Parts);
         let flips: [(&str, Flip); 15] = [
             ("dir", |p| p.dir.push(b'2')),
-            ("exe", |p| p.exe[31] ^= 1),
+            ("code", |p| p.code[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("diagnostics", |p| p.diagnostics = true),
             ("replacements", |p| p.replacements[5] ^= 1),
