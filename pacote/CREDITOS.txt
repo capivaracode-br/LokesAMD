@@ -1,5 +1,5 @@
 Lokes - port do larp otimizado pra AMD (Ryzen 5000+ e Radeon RX 6000+)
-Feito por Paulo Ricardo (PauloBrs), com o Claude (Anthropic).
+Feito por capivaracode, com o Claude (Anthropic).
 
 Licenca: GPL-3.0-or-later, a mesma do larp (arquivo LICENSE no codigo). Quem repassar o
 Lokes compilado deve oferecer o codigo-fonte junto, como a GPL pede.
