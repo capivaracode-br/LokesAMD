@@ -70,7 +70,7 @@ Check 'resolucao_dinamica' 'off|\d{2}' 'off or a frame rate (15 to 60)'
 Check 'raio_x' 'off|on' 'off or on'
 Check 'chuva' 'off|on' 'off or on'
 Check 'frame_generation_min' 'off|\d{1,2}' 'off or a frame rate (10 to 60)'
-Check 'perfil_grafico' 'auto|leve|menu' 'auto, leve or menu'
+Check 'perfil_grafico' 'auto|leve|console|menu' 'auto, leve, console or menu'
 Check 'trainer' 'off|on' 'off or on'
 Check 'gpu_debug' 'off|on' 'off or on'
 Check 'dstorage_workers' 'default|auto|[1-9][0-9]?' 'default, auto or a number from 1 to 64'
@@ -214,17 +214,24 @@ $leve = [ordered]@{
     people_texture_limit = 'medium'; people_props_texture_limit = 'medium'; vehicle_texture_limit = 'medium'
     hair_gpu_memory_budget = 'medium'
 }
-if ($opt['perfil_grafico'] -eq 'leve') {
-    $sdir = Join-Path $here 'data\7952987A'
+# console: as mesmas opcoes no valor que o jogo usa no Xbox (default). menu: nada gravado, salvo desfazer um leve
+# que ficou inteiro no arquivo: sem isso, sair do leve nao mudava a imagem.
+$perfil = $opt['perfil_grafico']
+$sdir = Join-Path $here 'data\7952987A'
+$sfile = Join-Path $sdir 'settings.ini'
+$lines = [System.Collections.Generic.List[string]]::new()
+if (Test-Path $sfile) { foreach ($l in [IO.File]::ReadAllLines($sfile)) { $lines.Add($l) } }
+$at = @{}
+for ($n = 0; $n -lt $lines.Count; $n++) {
+    if ($lines[$n] -match '^\s*(\w+)\s*=\s*(.*?)\s*$' -and $leve.Contains($Matches[1])) { $at[$Matches[1]] = @($n, $Matches[2]) }
+}
+# Os volumetricos nao contam: ate a 1.0 o leve os gravava em low.
+$sobra = $perfil -eq 'menu' -and -not ($leve.Keys | Where-Object { $_ -notlike 'volumetrics*' -and "$(if ($at[$_]) { $at[$_][1] })" -ne $leve[$_] })
+if ($perfil -eq 'leve' -or $perfil -eq 'console' -or $sobra) {
     New-Item -ItemType Directory -Force $sdir | Out-Null
-    $sfile = Join-Path $sdir 'settings.ini'
-    $lines = [System.Collections.Generic.List[string]]::new()
-    if (Test-Path $sfile) { foreach ($l in [IO.File]::ReadAllLines($sfile)) { $lines.Add($l) } }
     foreach ($k in $leve.Keys) {
-        $i = -1
-        for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -match "^\s*$k\s*=") { $i = $n } }
-        $line = "$k = $($leve[$k])"
-        if ($i -ge 0) { $lines[$i] = $line } else { $lines.Add($line) }
+        $line = "$k = $(if ($perfil -eq 'leve') { $leve[$k] } else { 'default' })"
+        if ($at[$k]) { $lines[$at[$k][0]] = $line } elseif ($perfil -eq 'leve') { $lines.Add($line) }
     }
     [IO.File]::WriteAllLines($sfile, $lines, [Text.UTF8Encoding]::new($false))
 }

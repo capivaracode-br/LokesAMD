@@ -47,7 +47,7 @@ pub const GROUPS: &[Group] = &[
             Spec { key: "frame_generation", label: "Geração de quadros", help: "Desligado mostra só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
             Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 6x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
-            Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "Leve é o recomendado abaixo de 10 GB de VRAM.", kind: Kind::Choice(&["auto", "leve", "menu"]), default: "auto" },
+            Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "Leve: o recomendado abaixo de 10 GB. Console: sombras, reflexos e névoa como no Xbox.", kind: Kind::Choice(&["auto", "leve", "console", "menu"]), default: "auto" },
             Spec { key: "texture_detail", label: "Detalhe de textura", help: "1 e 2 descem níveis de textura para caber na VRAM.", kind: Kind::Choice(&["auto", "menu", "full", "1", "2"]), default: "auto" },
             Spec { key: "resolution", label: "Resolução", help: "A resolução em que o jogo desenha a tela.", kind: Kind::Choice(&["default", "720p", "936p", "1080p", "1440p", "4k"]), default: "default" },
             Spec { key: "frame_rate", label: "Limite de fps", help: "O limite do jogo.", kind: Kind::Choice(&["30", "40", "60"]), default: "60" },
@@ -109,8 +109,8 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Qualidade",
-        help: "FSR qualidade, sem VRS, o perfil que o F10 escolher: imagem melhor, menos fps.",
-        values: &[("upscaler_mode", "quality"), ("vrs", "off"), ("perfil_grafico", "menu"), ("texture_detail", "auto")],
+        help: "FSR qualidade, sem VRS, gráficos como no Xbox: a imagem mais fiel, menos fps.",
+        values: &[("upscaler_mode", "quality"), ("vrs", "off"), ("perfil_grafico", "console"), ("texture_detail", "auto")],
     },
 ];
 
@@ -137,6 +137,7 @@ pub fn shown(value: &str) -> String {
         "mvfg" => "MVFG",
         "forte" => "Forte",
         "leve" => "Leve",
+        "console" => "Console",
         "normal" => "Normal",
         "invertido" => "Invertido",
         "debug" => "Debug",
