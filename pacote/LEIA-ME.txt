@@ -1,6 +1,6 @@
 Lokes 1.1 - port do larp otimizado pra AMD (base: LarpCity / larp v1.2.4-amd + tecnologias proprias)
 Creditos de tudo que veio de outros projetos: CREDITOS.txt. Licenca GPL-3: o codigo de cada versao
-esta em github.com/luispauloi72d-ai/LokesAMD (a tag da versao).
+esta em github.com/capivaracode-br/LokesAMD (a tag da versao).
 
 Este pacote NAO traz nenhum arquivo do jogo: voce precisa da sua propria copia (1.0.2.1).
 Perfil AMD: Ryzen 5000 em diante, Radeon RX 6000 em diante (8 GB de VRAM ou mais). NVIDIA roda, com

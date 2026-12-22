@@ -6,8 +6,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 /// The releases page and the API behind it.
-pub const RELEASES: &str = "https://github.com/luispauloi72d-ai/LokesAMD/releases";
-const LATEST: &str = "https://api.github.com/repos/luispauloi72d-ai/LokesAMD/releases/latest";
+pub const RELEASES: &str = "https://github.com/capivaracode-br/LokesAMD/releases";
+const LATEST: &str = "https://api.github.com/repos/capivaracode-br/LokesAMD/releases/latest";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pc {

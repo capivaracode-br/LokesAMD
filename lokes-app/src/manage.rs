@@ -228,7 +228,7 @@ try {{
     Write-Host "Pronto: {tag} instalado." -ForegroundColor Green
 }} catch {{
     Write-Host "A atualizacao falhou: $_" -ForegroundColor Red
-    Write-Host "Nada do que era seu foi apagado. Baixe o zip em github.com/luispauloi72d-ai/LokesAMD/releases."
+    Write-Host "Nada do que era seu foi apagado. Baixe o zip em github.com/capivaracode-br/LokesAMD/releases."
     Read-Host "Enter para fechar"
 }} finally {{
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
