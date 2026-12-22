@@ -256,13 +256,32 @@ float4 out_of(float3 c, float a)
 // carries its color: soft edges)
 bool near_edge(bool inA_, int2 q, float zP)
 {
-    for (int k = 0; k < 4; ++k)
+    // The corners too (Lokes 1.1): without them each step of an outline left one dot of it, a dotted line in the sky.
+    const int2 AROUND[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+    for (int k = 0; k < 8; ++k)
     {
-        const int2 n = q + (k == 0 ? int2(1, 0) : k == 1 ? int2(-1, 0) : k == 2 ? int2(0, 1) : int2(0, -1));
+        const int2 n = q + AROUND[k];
         if (meters(inA_ ? rzA(n) : rzB(n)) < zP * 0.8 - 0.1)
             return true;
     }
     return false;
+}
+// A background sample beside something nearer, taken again two or three texels off, at the first place clear of it
+// (Lokes 1.1): the depth is coarser than the picture, so on that thing's outline it says background where the picture
+// already has its color, and a tree's outline in A or B was drawn as dotted lines in the sky beside it. Between leaves,
+// where no place is clear, the sample stays.
+float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, float4 was)
+{
+    for (int i = 0; i < 16; ++i)
+    {
+        const int d = i & 7;
+        const float2 way = float2(d == 0 || d > 5 ? 1.0 : (d == 2 || d == 3 || d == 4) ? -1.0 : 0.0, d == 1 || d == 2 || d == 6 ? 1.0 : (d == 4 || d == 5 || d == 7) ? -1.0 : 0.0);
+        const float2 at = q + way * (i < 8 ? 2.0 : 3.0) * k;
+        const int2 n = int2(at / k);
+        if (all(at >= float2(0.0, 0.0)) && all(at < float2(osz)) && meters(inA_ ? rzA(n) : rzB(n)) >= zP * 0.8 - 0.1 && !near_edge(inA_, n, zP))
+            return bilinear(s, at);
+    }
+    return was;
 }
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
@@ -353,8 +372,8 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float2 c = float2(p) + 0.5;
     const float2 qA = c + t * m;
     const float2 qB = c - (1.0 - t) * m;
-    const float4 cA = bilinear(frameA, qA);
-    const float4 cB = bilinear(frameB, qB);
+    float4 cA = bilinear(frameA, qA);
+    float4 cB = bilinear(frameB, qB);
     const float2 lim = float2(osz);
     const bool inA = all(qA >= float2(0.0, 0.0)) && all(qA < lim);
     const bool inB = all(qB >= float2(0.0, 0.0)) && all(qB < lim);
@@ -382,15 +401,22 @@ bool near_edge(bool inA_, int2 q, float zP)
     bool visB = visB0;
     // the character's outline as a hairline in the sky on both sides on camera turns: one sample lands right beside
     // the character in its frame and carries the soft edge; the other frame has a clean sample: use that one alone
-    if (visA && visB && (flags & F_NOFRINGE) == 0u)
+    if ((visA || visB) && (flags & F_NOFRINGE) == 0u)
     {
         const float zE = meters(v.z);
-        const bool eA = near_edge(true, int2(qA / scA), zE);
-        const bool eB = near_edge(false, int2(qB / sc), zE);
-        if (eA && !eB)
+        const bool eA = visA && near_edge(true, int2(qA / scA), zE);
+        const bool eB = visB && near_edge(false, int2(qB / sc), zE);
+        if (visB && eA && !eB)
             visA = false;
-        else if (eB && !eA)
+        else if (visA && eB && !eA)
             visB = false;
+        else
+        {
+            if (eA)
+                cA = beside(true, frameA, qA, scA, zE, cA);
+            if (eB)
+                cB = beside(false, frameB, qB, sc, zE, cB);
+        }
     }
     // near the edge of the frame a sample fades out, so the line where one frame stops having the scene does not show
     const float few = (flags & F_NOCORE) == 0u ? 200.0 : 48.0;
