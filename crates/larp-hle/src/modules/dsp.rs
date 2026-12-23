@@ -225,6 +225,17 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
     S_OK
 }
 
+/// Adds a convolution's input to its response, ramped by the same gains. The title plays the output in place of the
+/// input: the response alone sounds as an echo of a voice without the voice. Found and fixed first in PengVIn (GPL-3.0,
+/// patch 28b61f4 by raks).
+fn add_dry(input: &[f32; BLOCK_SIZE], output: &mut [f32], gains: [f32; 2]) {
+    let step = (gains[1] - gains[0]) / BLOCK_SIZE as f32;
+    for (i, (out, dry)) in output.iter_mut().zip(input).enumerate() {
+        let sum = *out + dry * (gains[0] + step * i as f32);
+        *out = if sum.is_finite() { sum } else { 0.0 };
+    }
+}
+
 /// Processes one block and publishes completion: mono 1024-sample convolution
 /// runs on the CPU; unsupported modes write silence.
 pub extern "system" fn XDspSubmitCommand(
@@ -244,14 +255,17 @@ pub extern "system" fn XDspSubmitCommand(
         {
             // SAFETY: mono 1024-sample convolution stream; title provides one
             // `BLOCK_SIZE` input block and one `BLOCK_SIZE` output block.
+            // The input is copied: the title may give one block as both.
             let (input, output) = unsafe {
                 (
-                    std::slice::from_raw_parts(command.input, BLOCK_SIZE),
+                    command.input.cast::<[f32; BLOCK_SIZE]>().read(),
                     std::slice::from_raw_parts_mut(command.output, BLOCK_SIZE),
                 )
             };
             let gain = dsp_gain();
-            conv.process(input, output, command.gains.map(|g| g * gain));
+            let gains = command.gains.map(|g| g * gain);
+            conv.process(&input, output, gains);
+            add_dry(&input, output, gains);
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.
@@ -414,7 +428,9 @@ mod tests {
             let expected = 2.0
                 * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos()
                 * IFFT_SCALE
-                * gain;
+                * gain
+                // The impulse itself, at the first gain.
+                + if i == 0 { 0.25 } else { 0.0 };
             assert!(
                 (sample - expected).abs() < 1e-5,
                 "sample {i}: {sample} vs {expected}"

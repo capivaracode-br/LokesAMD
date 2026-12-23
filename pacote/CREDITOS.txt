@@ -52,6 +52,9 @@ VODKA (skuza, https://github.com/skuza-oss/vodka, GPL-3.0-or-later)
     da Larp Universal Rain Fix de Enlil e KetcappDev (MIT).
   - A medida de 6 threads de gravacao em processador 6C/12T (opcao async_compute = 6).
 
+PengVIn (https://radicle.network, rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b, GPL-3.0-or-later)
+  - O reverb devolve a voz junto com o eco (patch 28b61f4, de raks).
+
 VIrage (VIrage Team, https://github.com/VIrage-bench/VIrage, GPL-3.0-or-later)
   - benchmark.cmd roda a rota virage-reference dele com as opcoes do Lokes; o VIrage nao vem
     no pacote: fica em virage\ (codigo dele, 0e6442a).
