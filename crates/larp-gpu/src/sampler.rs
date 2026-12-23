@@ -5,16 +5,20 @@
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+mod ground;
+
 /// The most samples an anisotropic filter of the title's may take, over its own: `LARP_ANISO` (8 or 16), which keeps
 /// roads and floors sharp farther off at a flat angle. AMD cards only: NVIDIA's pipelines are kept by the places of
 /// the title's own samplers (`crate::pipeline`'s `samplers`), and another sampler would have them compiled at every
-/// start; its driver has the same setting. Part of a pipeline's name on disk through its root signature.
+/// start; its driver has the same setting. Part of a pipeline's name on disk through its root signature, so a sampler
+/// written in a program is raised for the world's opaque materials alone ([`raised_in`]): nearly every program of the
+/// title has one, and an RX 7600 compiled 90 a minute of its 89,000 pipelines.
 fn wanted() -> Option<u32> {
     static WANTED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     *WANTED.get_or_init(|| {
         let most = asked(std::env::var("LARP_ANISO").ok().as_deref())?;
         let amd = crate::host::host()?.is_amd();
-        tracing::info!(most, on = amd, "anisotropic filters of 4 samples or more raised (LARP_ANISO; AMD cards)");
+        tracing::info!(most, on = amd, programs = ground::GROUND.len(), "anisotropic filters of 4 samples or more raised in the world's opaque materials (LARP_ANISO; AMD cards)");
         amd.then_some(most)
     })
 }
@@ -27,6 +31,15 @@ fn asked(value: Option<&str>) -> Option<u32> {
 /// The anisotropy a sampler with this host filter gets for the title's `had`.
 pub(crate) fn raised(filter: u32, had: u32) -> u32 {
     raise(filter, had, wanted())
+}
+
+/// [`raised`] for a sampler written in the program with this hash (`Shader::hash`).
+pub(crate) fn raised_in(program: &str, filter: u32, had: u32) -> u32 {
+    if is_ground(program) { raised(filter, had) } else { had }
+}
+
+fn is_ground(program: &str) -> bool {
+    u64::from_str_radix(program, 16).is_ok_and(|h| ground::GROUND.binary_search(&h).is_ok())
 }
 
 /// The title's materials filter with 4 samples and some with 8. Its few filters of 2 and its comparison, minimum and
@@ -130,6 +143,13 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ground_is_found_by_hash() {
+        assert!(ground::GROUND.is_sorted_by(|a, b| a < b));
+        assert!(ground::GROUND.iter().all(|h| is_ground(&format!("{h:016x}"))));
+        assert!(!is_ground("0000000000000001") && !is_ground("not a hash"));
+    }
 
     #[test]
     fn only_the_materials_filters_are_raised() {
