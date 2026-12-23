@@ -136,7 +136,7 @@ pub fn theme(ctx: &egui::Context) {
 
 /// A rounded card with a soft shadow, the width it is given.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::Frame::default()
+    let shown = egui::Frame::default()
         .fill(glass())
         .stroke(Stroke::new(1.0_f32, LINE))
         .corner_radius(CornerRadius::same(14))
@@ -145,8 +145,12 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
-        })
-        .inner
+        });
+    // Light along the top edge, as on glass.
+    let r = shown.response.rect;
+    let line = Rect::from_min_size(r.min + Vec2::new(16.0, 0.0), Vec2::new(r.width() - 32.0, 1.0));
+    hgradient(ui.painter(), line, &[Color32::TRANSPARENT, light(PINK, 0.55), light(CYAN, 0.35), Color32::TRANSPARENT]);
+    shown.inner
 }
 
 /// A card's title and the line under it.
@@ -182,33 +186,268 @@ pub fn hgradient(p: &egui::Painter, rect: Rect, colors: &[Color32]) {
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// The scenery (assets/cenario.jpg, drawn by arte/cenario.py), over the whole window.
-pub fn scenery(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(include_bytes!("../assets/cenario.jpg")).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    Some(ctx.load_texture("cenario", pixels, egui::TextureOptions::LINEAR))
+/// The scenery's pictures (drawn by arte/cenario.py): the city, and the shapes of the far and the near palms.
+pub struct Scenery {
+    city: egui::TextureHandle,
+    far: egui::TextureHandle,
+    near: egui::TextureHandle,
 }
 
-/// The scenery filling `rect` (cropped, never stretched), slid by `shift` (-1 to 1 each way), under a shade that
-/// is `dim` strong all over and stronger still on the left, where the text is.
-pub fn backdrop(p: &egui::Painter, rect: Rect, art: Option<&egui::TextureHandle>, shift: Vec2, dim: f32) {
+/// The scenery's pixels, and its horizon and sun in them.
+const ART: Vec2 = Vec2::new(1920.0, 1200.0);
+const HORIZON: f32 = 800.0;
+const SUN_X: f32 = 1390.0;
+
+pub fn scenery(ctx: &egui::Context) -> Option<Scenery> {
+    let shape = |name: &str, bytes: &[u8]| {
+        let img = image::load_from_memory(bytes).ok()?.to_luma8();
+        let size = [img.width() as usize, img.height() as usize];
+        let pixels = img.as_raw().iter().map(|&a| Color32::from_white_alpha(a)).collect();
+        Some(ctx.load_texture(name, egui::ColorImage { size, pixels }, egui::TextureOptions::LINEAR))
+    };
+    let img = image::load_from_memory(include_bytes!("../assets/cenario.jpg")).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let city = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(Scenery {
+        city: ctx.load_texture("cenario", city, egui::TextureOptions::LINEAR),
+        far: shape("palmas-longe", include_bytes!("../assets/palmas-longe.png"))?,
+        near: shape("palmas-perto", include_bytes!("../assets/palmas-perto.png"))?,
+    })
+}
+
+/// The part of the scenery a window shows, slid by `shift` (-1 to 1 each way) times `depth`.
+fn window_on(rect: Rect, shift: Vec2, depth: f32) -> Rect {
+    // A little larger than the window, so that it has room to slide.
+    let scale = (rect.width() / ART.x).max(rect.height() / ART.y) * 1.03;
+    let (w, h) = (rect.width() / scale / ART.x, rect.height() / scale / ART.y);
+    // The right edge (the sun and the palms) and the horizon stay in view at any window shape.
+    let x = (1.0 - w) * 0.92 + shift.x * depth;
+    let y = (1.0 - h) * 0.45 + shift.y * depth;
+    Rect::from_min_size(Pos2::new(x.clamp(0.0, 1.0 - w), y.clamp(0.0, 1.0 - h)), Vec2::new(w, h))
+}
+
+/// How far the wind carries a palm's point at `at` (parts of the scenery) to the side, in its pixels: more the higher,
+/// the whole palm slowly and its leaves faster.
+fn wind(at: Pos2, t: f32, strength: f32) -> f32 {
+    let height = (1.0 - at.y).clamp(0.0, 1.0);
+    let trunk = (t * 0.55 + at.x * 3.0).sin() + 0.45 * (t * 0.93 + at.x * 5.0).sin();
+    let leaves = (t * 2.1 + at.x * 38.0 + at.y * 17.0).sin();
+    strength * height * height * (9.0 * trunk + 2.6 * leaves)
+}
+
+/// Palms of one color over `rect`, in the wind.
+fn palms(p: &egui::Painter, rect: Rect, uv: Rect, tex: &egui::TextureHandle, color: Color32, t: f32, strength: f32) {
+    let (nx, ny) = (36_u32, 24_u32);
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let part = Vec2::new(i as f32 / nx as f32, j as f32 / ny as f32);
+            let at = uv.min + uv.size() * part;
+            let from = Pos2::new(at.x - wind(at, t, strength) / ART.x, at.y);
+            mesh.vertices.push(egui::epaint::Vertex { pos: rect.min + rect.size() * part, uv: from, color });
+        }
+    }
+    for j in 0..ny {
+        for i in 0..nx {
+            let a = j * (nx + 1) + i;
+            mesh.add_triangle(a, a + 1, a + nx + 1);
+            mesh.add_triangle(a + 1, a + nx + 1, a + nx + 2);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// The sun's glitter on the sea.
+fn glitter(p: &egui::Painter, rect: Rect, uv: Rect, t: f32) {
+    let to_screen = |x: f32, y: f32| rect.min + (Pos2::new(x / ART.x, y / ART.y) - uv.min) / uv.size() * rect.size();
+    let scale = rect.width() / (uv.width() * ART.x);
+    for n in 0..64_u32 {
+        let part = |k: u32| (n.wrapping_mul(k).wrapping_add(k >> 2) % 997) as f32 / 997.0;
+        let near = part(389).powf(1.4);
+        let side = (part(743) - 0.5) + (part(211) - 0.5);
+        let k = (t * (0.7 + 1.5 * part(617)) + n as f32 * 2.4).sin().max(0.0).powi(2);
+        let at = to_screen(SUN_X + side * (90.0 + 420.0 * near) + 5.0 * (t * 0.8 + n as f32).sin(), HORIZON + 6.0 + near * 330.0);
+        let half = Vec2::new(8.0 + 30.0 * near, 0.9 + 1.5 * near) * scale;
+        let color = lerp(Color32::from_rgb(0xff, 0xc0, 0x7a), PINK, part(131));
+        p.rect_filled(Rect::from_center_size(at, half * 2.0), half.y, light(color, 0.55 * k * (1.0 - 0.45 * near)));
+    }
+}
+
+/// A plane that crosses the sky now and then, its lights blinking.
+fn plane(p: &egui::Painter, rect: Rect, t: f32) {
+    const EVERY: f32 = 48.0;
+    const TAKES: f32 = 26.0;
+    let go = (t + 30.0).rem_euclid(EVERY) / TAKES;
+    if go >= 1.0 {
+        return;
+    }
+    let at = rect.min + rect.size() * Vec2::new(1.02 - 0.92 * go, 0.20 - 0.09 * go);
+    let blink = |speed: f32, turn: f32| (t * speed + turn).sin().max(0.0).powi(8);
+    p.circle_filled(at, 1.1, light(Color32::WHITE, 0.7));
+    p.circle_filled(at + Vec2::new(5.0, 1.0), 1.7, light(BAD, blink(4.0, 0.0)));
+    p.circle_filled(at + Vec2::new(-3.0, 0.0), 2.6, light(Color32::WHITE, 0.9 * blink(4.0, 2.4)));
+}
+
+/// The window's background at time `t`: the city, the moving lights, the stars, the glitter, the palms in the wind,
+/// then a shade that is `dim` strong all over and stronger still on the left, where the text is.
+pub fn backdrop(p: &egui::Painter, rect: Rect, art: Option<&Scenery>, shift: Vec2, dim: f32, t: f32) {
     p.rect_filled(rect, 0.0, PANEL);
     // A minimized window has no size.
     let Some(art) = art.filter(|_| rect.is_positive()) else { return };
-    let (iw, ih) = (art.size_vec2().x, art.size_vec2().y);
-    // A little larger than the window, so that it has room to slide.
-    let scale = (rect.width() / iw).max(rect.height() / ih) * 1.03;
-    let (w, h) = (rect.width() / scale / iw, rect.height() / scale / ih);
-    // The right edge (the sun and the palms) and the horizon stay in view at any window shape.
-    let x = (1.0 - w) * 0.92 + shift.x * 0.006;
-    let y = (1.0 - h) * 0.45 + shift.y * 0.006;
-    let uv = Rect::from_min_size(Pos2::new(x.clamp(0.0, 1.0 - w), y.clamp(0.0, 1.0 - h)), Vec2::new(w, h));
-    p.image(art.id(), rect, uv, Color32::WHITE);
+    // What is nearer slides farther.
+    let uv = window_on(rect, shift, 0.006);
+    p.image(art.city.id(), rect, uv, Color32::WHITE);
+    aurora(p, rect, t, 0.9);
+    stars(p, rect, t, 1.0);
+    plane(p, rect, t);
+    glitter(p, rect, uv, t);
+    palms(p, rect, window_on(rect, shift, 0.009), &art.far, Color32::from_rgb(0x17, 0x08, 0x26), t + 4.0, 0.7);
+    palms(p, rect, window_on(rect, shift, 0.013), &art.near, Color32::from_rgb(0x0a, 0x04, 0x12), t, 1.0);
     let shade = |a: f32| Color32::from_rgba_unmultiplied(0x0d, 0x07, 0x18, (a.clamp(0.0, 1.0) * 255.0) as u8);
     p.rect_filled(rect, 0.0, shade(dim));
     let left = Rect::from_min_max(rect.min, Pos2::new(rect.left() + rect.width() * 0.80, rect.bottom()));
-    hgradient(p, left, &[shade(0.72), shade(0.60), shade(0.34), shade(0.0)]);
+    hgradient(p, left, &[shade(0.74), shade(0.58), shade(0.28), shade(0.0)]);
+}
+
+/// The points around a rounded rectangle, clockwise from its top right corner.
+fn outline(rect: Rect, r: f32) -> Vec<Pos2> {
+    let mut out = Vec::new();
+    for (c, start) in [
+        (Pos2::new(rect.right() - r, rect.top() + r), -90.0_f32),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), 90.0),
+        (Pos2::new(rect.left() + r, rect.top() + r), 180.0),
+    ] {
+        for i in 0..=8 {
+            let ang = (start + 90.0 * i as f32 / 8.0).to_radians();
+            out.push(c + Vec2::new(ang.cos(), ang.sin()) * r);
+        }
+    }
+    out
+}
+
+/// A color of the app's gradient, pink to orange to purple and round again.
+fn turning(at: f32) -> Color32 {
+    let at = at.rem_euclid(1.0) * 3.0;
+    let ring = [PINK, ORANGE, PURPLE, PINK];
+    let i = (at as usize).min(2);
+    lerp(ring[i], ring[i + 1], at - i as f32)
+}
+
+/// A line around `rect` whose colors run round it.
+fn running_edge(p: &egui::Painter, rect: Rect, r: f32, width: f32, t: f32, strength: f32) {
+    let points = outline(rect, r);
+    let mut mesh = egui::Mesh::default();
+    let n = points.len();
+    for pt in &points {
+        let away = *pt - rect.center();
+        let color = turning(away.y.atan2(away.x) / std::f32::consts::TAU - t * 0.10).gamma_multiply(strength);
+        let out = (*pt - pt.clamp(rect.min + Vec2::splat(r), rect.max - Vec2::splat(r))).normalized();
+        for (d, c) in [(1.0, Color32::TRANSPARENT), (0.0, color), (-width, color), (-width - 1.0, Color32::TRANSPARENT)] {
+            mesh.colored_vertex(*pt + out * d, c);
+        }
+    }
+    for i in 0..n {
+        let (a, b) = (4 * i as u32, 4 * ((i + 1) % n) as u32);
+        for k in 0..3 {
+            mesh.add_triangle(a + k, b + k, a + k + 1);
+            mesh.add_triangle(b + k, a + k + 1, b + k + 1);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// A mode to choose, as a card: true when clicked. The chosen one has a line of moving colors round it.
+pub fn mode_card(ui: &mut Ui, ic: Icon, name: &str, about: &str, tag: Option<&str>, size: Vec2, on: bool) -> bool {
+    let (place, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hover = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || resp.has_focus());
+    let chosen = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.22);
+    let rect = place.translate(Vec2::new(0.0, -3.0 * hover.max(chosen * 0.6)));
+    let p = ui.painter();
+    let now = clock(ui.ctx());
+    if chosen > 0.0 {
+        let glow = Shadow { offset: [0, 5], blur: 26, spread: 0, color: PINK.gamma_multiply(chosen * (0.34 + 0.08 * (now * 1.6).sin())) };
+        p.add(glow.as_shape(rect, CornerRadius::same(16)));
+    }
+    let fill = lerp(Color32::from_rgb(0x18, 0x0f, 0x2c), Color32::from_rgb(0x3a, 0x15, 0x48), chosen.max(0.35 * hover));
+    p.rect_filled(rect, 16.0, Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 226));
+    p.rect_stroke(rect, 16.0, Stroke::new(1.0_f32, lerp(LINE, PURPLE, hover)), egui::StrokeKind::Inside);
+    if chosen > 0.0 {
+        running_edge(p, rect, 16.0, 1.8, now, chosen);
+    }
+    let badge = Rect::from_min_size(rect.min + Vec2::new(16.0, 15.0), Vec2::splat(36.0));
+    if chosen > 0.0 {
+        rounded_gradient(p, badge, 11.0, lerp(CARD_HI, PINK, chosen), lerp(CARD_HI, ORANGE, chosen));
+    } else {
+        p.rect_filled(badge, 11.0, CARD_HI);
+    }
+    icon(p, ic, badge.center(), 18.0, lerp(DIM, Color32::WHITE, chosen.max(hover)));
+    if let Some(tag) = tag {
+        let g = p.layout_no_wrap(tag.to_owned(), semi(11.0), GOOD);
+        let r = Rect::from_min_size(Pos2::new(rect.right() - g.size().x - 28.0, rect.top() + 14.0), g.size() + Vec2::new(14.0, 7.0));
+        p.rect_filled(r, r.height() / 2.0, GOOD.gamma_multiply(0.14));
+        p.galley(r.center() - g.size() / 2.0, g, GOOD);
+    }
+    p.text(rect.min + Vec2::new(16.0, 62.0), Align2::LEFT_TOP, name, bold(17.5), Color32::WHITE);
+    let g = p.layout(about.to_owned(), FontId::proportional(12.5), lerp(DIM, TEXT, 0.4 * chosen), rect.width() - 30.0);
+    p.galley(rect.min + Vec2::new(16.0, 87.0), g, DIM);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// A small line of glass with a mark and what is ready.
+pub fn ready(ui: &mut Ui, label: &str) {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), semi(13.0), TEXT);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 42.0, 36.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 11.0, glass());
+    p.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
+    let c = Pos2::new(rect.left() + 18.0, rect.center().y);
+    p.circle_filled(c, 7.5, GOOD.gamma_multiply(0.20));
+    p.line(vec![c + Vec2::new(-3.2, 0.2), c + Vec2::new(-0.9, 2.6), c + Vec2::new(3.4, -2.4)], Stroke::new(1.7_f32, GOOD));
+    p.galley(Pos2::new(rect.left() + 31.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+}
+
+/// A dial: `part` (0 to 1) of a ring filled in the app's colors, `value` in it over `unit`.
+pub fn dial(p: &egui::Painter, c: Pos2, r: f32, part: f32, value: &str, unit: &str) {
+    const FROM: f32 = 0.75 * std::f32::consts::PI;
+    const SPAN: f32 = 1.5 * std::f32::consts::PI;
+    let n = 60;
+    let at = |i: usize| {
+        let a = FROM + SPAN * i as f32 / n as f32;
+        c + Vec2::new(a.cos(), a.sin()) * r
+    };
+    p.add(egui::Shape::line((0..=n).map(at).collect(), Stroke::new(6.0_f32, LINE)));
+    let filled = ((part.clamp(0.0, 1.0) * n as f32).round() as usize).max(1);
+    for i in 0..filled {
+        let color = lerp(PINK, ORANGE, i as f32 / n as f32);
+        p.line_segment([at(i), at(i + 1)], Stroke::new(6.0_f32, color));
+    }
+    for (i, color) in [(0, PINK), (filled, lerp(PINK, ORANGE, filled as f32 / n as f32))] {
+        p.circle_filled(at(i), 3.0, color);
+    }
+    p.text(c - Vec2::new(0.0, 3.0), Align2::CENTER_CENTER, value, bold(22.0), Color32::WHITE);
+    p.text(c + Vec2::new(0.0, 15.0), Align2::CENTER_CENTER, unit, FontId::proportional(11.0), DIM);
+}
+
+/// Values as a curve over a fill that fades down.
+pub fn curve(p: &egui::Painter, points: &[Pos2], bottom: f32) {
+    if points.len() < 2 {
+        return;
+    }
+    let top = points.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+    let mut mesh = egui::Mesh::default();
+    for q in points {
+        let k = 0.42 * ((bottom - q.y) / (bottom - top).max(1.0)).clamp(0.15, 1.0);
+        mesh.colored_vertex(*q, PINK.gamma_multiply(k));
+        mesh.colored_vertex(Pos2::new(q.x, bottom), Color32::TRANSPARENT);
+    }
+    for i in 0..points.len() as u32 - 1 {
+        let a = 2 * i;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 2, a + 3);
+    }
+    p.add(egui::Shape::mesh(mesh));
+    p.add(egui::Shape::line(points.to_vec(), Stroke::new(2.0_f32, PINK)));
 }
 
 /// Light added over what is there (a premultiplied color with no alpha).
@@ -247,7 +486,7 @@ fn glow_at(at: [f32; 2], t: f32, strength: f32) -> Color32 {
 }
 
 /// Slow colored lights over the scenery at time `t`: a coarse grid the card blends between.
-pub fn aurora(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
+fn aurora(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
     if !rect.is_positive() {
         return;
     }
@@ -270,7 +509,7 @@ pub fn aurora(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
 }
 
 /// Stars that twinkle in the sky left of the palms, and a shooting one now and then.
-pub fn stars(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
+fn stars(p: &egui::Painter, rect: Rect, t: f32, strength: f32) {
     if !rect.is_positive() {
         return;
     }
@@ -598,19 +837,7 @@ pub fn rounded_gradient(p: &egui::Painter, rect: Rect, r: f32, a: Color32, b: Co
         let m = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * t).round() as u8;
         Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
     };
-    let mut outline = Vec::new();
-    let steps = 8;
-    for (c, start) in [
-        (Pos2::new(rect.right() - r, rect.top() + r), -90.0_f32),
-        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
-        (Pos2::new(rect.left() + r, rect.bottom() - r), 90.0),
-        (Pos2::new(rect.left() + r, rect.top() + r), 180.0),
-    ] {
-        for i in 0..=steps {
-            let ang = (start + 90.0 * i as f32 / steps as f32).to_radians();
-            outline.push(c + Vec2::new(ang.cos(), ang.sin()) * r);
-        }
-    }
+    let outline = outline(rect, r);
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.center(), at(rect.center().x));
     for pt in &outline {
@@ -687,5 +914,25 @@ mod tests {
             }
         }
         assert!(seen.len() > 100);
+    }
+
+    #[test]
+    fn the_wind_moves_the_leaves_and_not_the_roots() {
+        for step in 0..400 {
+            let t = step as f32 * 0.25;
+            assert_eq!(wind(Pos2::new(0.8, 1.0), t, 1.0), 0.0);
+            assert!(wind(Pos2::new(0.8, 0.2), t, 1.0).abs() < 12.0);
+        }
+        assert_ne!(wind(Pos2::new(0.8, 0.2), 0.0, 1.0), wind(Pos2::new(0.8, 0.2), 1.0, 1.0));
+    }
+
+    #[test]
+    fn the_view_stays_on_the_scenery() {
+        for size in [Vec2::new(900.0, 620.0), Vec2::new(1920.0, 1080.0), Vec2::new(3440.0, 1000.0), Vec2::new(900.0, 1600.0)] {
+            for shift in [Vec2::splat(-1.0), Vec2::ZERO, Vec2::splat(1.0)] {
+                let uv = window_on(Rect::from_min_size(Pos2::ZERO, size), shift, 0.013);
+                assert!(uv.min.x >= 0.0 && uv.min.y >= 0.0 && uv.max.x <= 1.0001 && uv.max.y <= 1.0001, "{size} {shift}: {uv}");
+            }
+        }
     }
 }

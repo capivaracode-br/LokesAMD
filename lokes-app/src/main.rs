@@ -61,12 +61,14 @@ struct App {
     log_name: &'static str,
     log: Option<logs::Summary>,
     // Jogar's steps
+    /// The steps are open though all are done.
+    steps: bool,
     game_dir: Option<String>,
     cache_bytes: u64,
     /// When the message on screen came up.
     message_at: Option<(String, Instant)>,
     /// The scenery behind the window.
-    art: Option<egui::TextureHandle>,
+    art: Option<Scenery>,
     /// The logo, for the sidebar.
     logo: Option<egui::TextureHandle>,
     /// This PC and the newest release, as the background lookups find them.
@@ -138,6 +140,7 @@ impl App {
             confirm_update: false,
             closing: false,
             message_at: None,
+            steps: false,
             art: scenery(egui_ctx),
             logo: eframe::icon_data::from_png_bytes(LOGO_PNG).ok().map(|icon| {
                 let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
@@ -501,7 +504,7 @@ impl App {
     /// The page's title and the line under it.
     fn title(ui: &mut egui::Ui, title: &str, sub: &str) {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(heading(title, 38.0, Color32::WHITE));
+        ui.label(heading(title, 42.0, Color32::WHITE));
         ui.label(text(sub, 15.5, DIM));
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.add_space(16.0);
@@ -584,6 +587,90 @@ impl App {
     }
 
     fn page_jogar(&mut self, ui: &mut egui::Ui) {
+        if self.all_set() && !self.steps {
+            self.home(ui);
+        } else {
+            self.setup(ui);
+        }
+    }
+
+    /// Whether every step before the first game is done.
+    fn all_set(&self) -> bool {
+        self.game_dir.is_some() && self.cache_bytes > SHADERS_READY
+    }
+
+    /// Jogar with everything ready: the modes, the button, the last session.
+    fn home(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ready(ui, "Jogo encontrado");
+            ready(ui, &format!("Shaders prontos · {}", human_bytes(self.cache_bytes)));
+            let mut v = if self.series_s { "Series S" } else { "Series X" }.to_owned();
+            if pills(ui, &["Series S", "Series X"], &mut v, |c| c.to_owned()) {
+                self.series_s = v == "Series S";
+            }
+            if ui.available_width() > 90.0 && quiet_button(ui, None, "Detalhes") {
+                self.steps = true;
+            }
+        });
+        ui.add_space(14.0);
+        let best = self.recommended().map(|(_, r)| r.preset);
+        let gap = 12.0;
+        let size = Vec2::new((ui.available_width() - 2.0 * gap) / 3.0, 128.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for preset in options::PRESETS {
+                let (ic, about) = match preset.name {
+                    "Desempenho" => (Icon::Bolt, "Mais fps, imagem mais simples."),
+                    "Qualidade" => (Icon::Gem, "A imagem mais bonita, menos fps."),
+                    _ => (Icon::Scale, "O meio-termo entre os dois."),
+                };
+                let on = preset.values.iter().all(|(k, v)| self.value(k) == *v);
+                let tag = (best == Some(preset.name)).then_some("pro teu PC");
+                if mode_card(ui, ic, preset.name, about, tag, size, on) && !on {
+                    for (k, v) in preset.values {
+                        self.set(k, (*v).to_owned());
+                    }
+                }
+            }
+        });
+        ui.add_space(18.0);
+        self.play_row(ui);
+        if ui.available_height() > 118.0 {
+            ui.add_space(20.0);
+            self.last_session(ui);
+        }
+    }
+
+    /// The play button, the intro switch beside it.
+    fn play_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let busy = self.running.is_some();
+            if big_button(ui, Some(Icon::Play), if busy { "Rodando…" } else { "Jogar" }, Vec2::new(290.0, 68.0), self.game_dir.is_some() && !busy) {
+                let mut args = Vec::new();
+                if self.series_s {
+                    args.push("-SeriesS");
+                }
+                if self.intro {
+                    args.push("-Intro");
+                }
+                self.launch("Jogo", &args);
+            }
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                ui.add_space(if self.edits.is_empty() { 19.0 } else { 9.0 });
+                ui.horizontal(|ui| {
+                    switch(ui, &mut self.intro);
+                    ui.label(text("Vídeo de abertura", 14.0, TEXT));
+                });
+                if !self.edits.is_empty() {
+                    ui.label(text("As mudanças são salvas ao jogar.", 12.5, ORANGE));
+                }
+            });
+        });
+    }
+
+    /// Jogar's steps, one by one.
+    fn setup(&mut self, ui: &mut egui::Ui) {
         let found = self.game_dir.is_some();
         let preset = options::PRESETS.iter().find(|p| p.values.iter().all(|(k, v)| self.value(k) == *v)).map(|p| p.name);
         let shaders = self.cache_bytes > SHADERS_READY;
@@ -645,51 +732,43 @@ impl App {
             ui.add_space(6.0);
             self.last_session(ui);
         }
-        // The play button, the intro switch beside it.
-        ui.add_space((ui.available_height() - 72.0).clamp(10.0, 22.0));
+        ui.add_space((ui.available_height() - 78.0).clamp(10.0, 22.0));
         ui.horizontal(|ui| {
-            let busy = self.running.is_some();
-            if big_button(ui, Some(Icon::Play), if busy { "Rodando…" } else { "Jogar" }, Vec2::new(250.0, 62.0), found && !busy) {
-                let mut args = Vec::new();
-                if self.series_s {
-                    args.push("-SeriesS");
-                }
-                if self.intro {
-                    args.push("-Intro");
-                }
-                self.launch("Jogo", &args);
+            if self.all_set() && quiet_button(ui, None, "Voltar") {
+                self.steps = false;
             }
-            ui.add_space(14.0);
-            switch(ui, &mut self.intro);
-            ui.label(text("Vídeo de abertura", 14.0, TEXT));
         });
+        self.play_row(ui);
     }
 
     /// The last session in a line: its fps, its worst stretch, its hitches and a small curve; a click opens Logs.
     fn last_session(&mut self, ui: &mut egui::Ui) {
         let Some(log) = &self.log else { return };
         let Some((avg, low, _)) = log.fps_stats() else { return };
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 88.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.0), Sense::click());
         let t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || resp.has_focus());
         let p = ui.painter();
         p.rect_filled(rect, 14.0, glass());
         p.rect_stroke(rect, 14.0, Stroke::new(1.0_f32, lerp(LINE, PURPLE, t)), egui::StrokeKind::Inside);
-        let mut x = rect.left() + 20.0;
-        let title = if self.log_name == "play.log" { "última sessão, fps médio" } else { "sessão anterior, fps médio" };
-        for (name, value, color) in [
-            (title, format!("{avg:.1}"), TEXT),
-            ("pior trecho", format!("{low:.1}"), TEXT),
-            ("travadas", log.hitches.len().to_string(), TEXT),
-        ] {
+        // The numbers run up as the page opens.
+        let run = 1.0 - (1.0 - (self.opened.2.elapsed().as_secs_f32() / 0.8).min(1.0)).powi(3);
+        if run < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        dial(p, Pos2::new(rect.left() + 52.0, rect.center().y + 4.0), 33.0, avg as f32 / 60.0 * run, &format!("{:.0}", avg as f32 * run), "fps");
+        let mut x = rect.left() + 108.0;
+        let title = if self.log_name == "play.log" { "última sessão" } else { "sessão anterior" };
+        for (name, value) in [("pior trecho", format!("{:.1}", low as f32 * run)), ("a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) as f32 * 100.0 * run)), ("travadas", format!("{:.0}", log.hitches.len() as f32 * run))] {
             let g = p.layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.5), DIM);
-            let w = g.size().x;
-            p.galley(Pos2::new(x, rect.top() + 16.0), g, DIM);
-            p.text(Pos2::new(x, rect.top() + 35.0), egui::Align2::LEFT_TOP, value, bold(26.0), color);
+            let w = g.size().x.max(48.0);
+            p.galley(Pos2::new(x, rect.top() + 20.0), g, DIM);
+            p.text(Pos2::new(x, rect.top() + 39.0), egui::Align2::LEFT_TOP, value, bold(25.0), TEXT);
             x += w + 26.0;
         }
-        let area = Rect::from_min_max(Pos2::new(x + 4.0, rect.top() + 18.0), rect.max - Vec2::new(20.0, 18.0));
+        let area = Rect::from_min_max(Pos2::new(x + 4.0, rect.top() + 18.0), rect.max - Vec2::new(20.0, 16.0));
         if area.width() > 60.0 {
             spark(p, area, log);
+            p.text(area.right_top() - Vec2::new(0.0, 6.0), egui::Align2::RIGHT_TOP, title, egui::FontId::proportional(11.5), DIM);
         }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = Page::Logs;
@@ -1429,9 +1508,7 @@ impl App {
             ctx.animate_value_with_time(egui::Id::new("lean-y"), lean.y, 0.35),
         );
         let behind = ctx.layer_painter(egui::LayerId::background());
-        backdrop(&behind, screen, self.art.as_ref(), shift, open);
-        aurora(&behind, screen, now, 0.85 - 0.30 * open / 0.58);
-        stars(&behind, screen, now, 1.0 - 0.5 * open / 0.58);
+        backdrop(&behind, screen, self.art.as_ref(), shift, open, now);
         egui::SidePanel::left("nav")
             .exact_width(232.0)
             .resizable(false)
@@ -1452,13 +1529,13 @@ impl App {
             window_buttons(ui, full);
             egui::Frame::default().inner_margin(Margin { left: 40, right: 32, top: 38, bottom: 20 }).show(ui, |ui| {
                 // Pages stay readable on a wide window.
-                let w = ui.available_width().min(if self.page == Page::Jogar { 640.0 } else { 1060.0 });
+                let w = ui.available_width().min(if self.page == Page::Jogar { 700.0 } else { 1060.0 });
                 ui.allocate_ui_with_layout(Vec2::new(w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(w);
-                    let all_set = self.game_dir.is_some() && self.cache_bytes > SHADERS_READY;
+                    let all_set = self.all_set();
                     let (title, sub) = match self.page {
                         Page::Jogar if self.running.is_some() => ("Rodando", "Bom jogo. O Lokes fica quieto até tu voltar."),
-                        Page::Jogar if all_set => ("Tudo pronto", "O jogo está configurado. É só jogar."),
+                        Page::Jogar if all_set => ("Bora jogar?", "Está tudo pronto. Escolha o modo e aperte o play."),
                         Page::Jogar => ("Preparar o jogo", "Faltam só os passos acesos."),
                         Page::Opcoes => ("Opções", "Tudo do options.ini, sem abrir o arquivo."),
                         Page::Benchmark => ("Benchmark", "A mesma rota do VIrage toda vez: compare duas versões ou configurações."),
@@ -1508,8 +1585,8 @@ fn spark(p: &egui::Painter, area: Rect, log: &logs::Summary) {
         .iter()
         .enumerate()
         .map(|(i, f)| Pos2::new(area.left() + area.width() * i as f32 / (v.len() - 1) as f32, area.bottom() - area.height() * f / top))
-        .collect();
-    p.add(egui::Shape::line(points, Stroke::new(1.8_f32, PINK)));
+        .collect::<Vec<_>>();
+    curve(p, &points, area.bottom());
 }
 
 /// A crash of the app writes what it was in logs\\lokes-erro.txt (the app has no console to say it in).

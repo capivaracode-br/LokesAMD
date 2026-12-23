@@ -1,5 +1,7 @@
-"""The launcher's scenery (assets/cenario.jpg): a night beach city of our own, drawn here with cairo.
-Run: python3 arte/cenario.py assets/cenario.jpg   (needs cairocffi, numpy, opencv-python-headless)"""
+"""The launcher's scenery: a night beach city of our own, drawn here with cairo. assets/cenario.jpg, and the palms in
+front of it apart, so that the launcher moves them in the wind (their shapes alone, palmas-longe.png and
+palmas-perto.png: white where a palm is).
+Run: python3 arte/cenario.py assets   (needs cairocffi, numpy, opencv-python-headless)"""
 import math, random, sys
 import cairocffi as cairo, cv2, numpy as np
 
@@ -154,9 +156,11 @@ def palm(c, bx, by, h, lean, col, fr=9):
         frond(c, top[0], top[1], a, h * rnd.uniform(.27, .36), .30 + .16 * (1 - up) + rnd.uniform(-.06, .08), col)
 s, c = layer()
 palm(c, 1085, H + 20, 520, -.06, '#170826'); palm(c, 1190, H + 20, 390, .08, '#170826')
-img = over(img, arr(s))
+far = arr(s)
 s, c = layer()
 palm(c, 1660, H + 40, 960, -.10, '#0a0412', 11); palm(c, 1840, H + 40, 700, .05, '#0a0412', 11)
+near = arr(s)
+s, c = layer()
 c.move_to(0, H)                          # the shore
 for i in range(0, 41): c.line_to(W * i / 40, H - 46 - 26 * math.sin(i * .31) - 34 * (i / 40) ** 2)
 c.line_to(W, H); c.close_path(); c.set_source_rgba(*hexc('#0a0412')); c.fill()
@@ -164,4 +168,6 @@ front = arr(s); img = over(img, front)
 
 # --- grain against banding, then out
 g = np.random.default_rng(3).normal(0, 1.5, (H, W, 1)); img = np.clip(img + g, 0, 255).astype(np.uint8)
-cv2.imwrite(sys.argv[1], img, [cv2.IMWRITE_JPEG_QUALITY, 86, cv2.IMWRITE_JPEG_PROGRESSIVE, 0])
+for name, palms in (('palmas-longe', far), ('palmas-perto', near)):
+    cv2.imwrite(f'{sys.argv[1]}/{name}.png', palms[..., 3] & 0xf0 | palms[..., 3] >> 4, [cv2.IMWRITE_PNG_COMPRESSION, 9])
+cv2.imwrite(f'{sys.argv[1]}/cenario.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 86, cv2.IMWRITE_JPEG_PROGRESSIVE, 0])
