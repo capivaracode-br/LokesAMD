@@ -51,6 +51,7 @@ RWTexture2D<float4> dil : register(u0);
 RWBuffer<uint> keys : register(u1);
 RWTexture2D<float4> lvl[7] : register(u2);
 RWTexture2D<float4> outImg : register(u9);
+RWTexture2D<float4> dilA : register(u10); // the frame before's dilated motion
 #else
 RWTexture2D<uint> rateImg : register(u9); // pass 9's shading rate image (R8_UINT)
 #endif
@@ -80,56 +81,54 @@ float2 mA(int2 q) { return mv_of(mvA, clamp(q, int2(0, 0), int2(rszA) - 1), vsca
     const int2 o = int2(id.xy);
     if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
         return;
+    // Two rings of 8 around the texel, the depths read once (the outer ring's not in the sky), the motions only where they are asked for.
+    const int2 DIRS[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1) };
+    const int ROWS[9] = { 6, 7, 8, 5, 0, 1, 4, 3, 2 }; // the 3x3's texels row by row
+    float ds[17];
+    [unroll] for (int i = 0; i < 17; ++i)
+        ds[i] = i < 9 ? rzB(o + (i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7])) : 0.0;
     float bd = -1.0;
-    float2 bm = float2(0.0, 0.0);
-    for (int dy = -1; dy <= 1; ++dy)
-        for (int dx = -1; dx <= 1; ++dx)
+    int bi = 0;
+    [unroll] for (int k = 0; k < 9; ++k)
+        if (ds[ROWS[k]] > bd)
         {
-            const int2 q = o + int2(dx, dy);
-            const float d = rzB(q);
-            if (d > bd)
-            {
-                bd = d;
-                bm = mB(q);
-            }
+            bd = ds[ROWS[k]];
+            bi = ROWS[k];
         }
+    float2 bm = mB(o + (bi == 0 ? int2(0, 0) : DIRS[(bi - 1) & 7]));
     // An object's edge texels carry a mix of its motion and the background's; they scattered half-way into the gap
     // beside it as a streak in the object's color. Where something clearly farther is within 2 texels, take, of the
     // texels about as near as the nearest, the one whose motion differs most from that farther thing's.
-    if (bd > 0.0 && (flags & F_NOEDGE) == 0u)
+    [branch] if (bd > 0.0 && (flags & F_NOEDGE) == 0u)
     {
-        const int2 DIRS[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1) };
-        float2 ms[17];
-        float ds[17];
+        [unroll] for (int g = 9; g < 17; ++g)
+            ds[g] = rzB(o + DIRS[g - 9] * 2);
         float fd = 1e30;
-        float2 fm = float2(0.0, 0.0);
-        for (int i = 0; i < 17; ++i)
-        {
-            const int2 q = o + (i == 0 ? int2(0, 0) : DIRS[(i - 1) & 7] * (1 + ((i - 1) >> 3)));
-            ms[i] = mB(q);
-            ds[i] = rzB(q);
-            if (i > 0 && max(ds[i], 0.0) < fd)
+        int fi = 1;
+        [unroll] for (int f = 1; f < 17; ++f)
+            if (max(ds[f], 0.0) < fd)
             {
-                fd = max(ds[i], 0.0);
-                fm = ms[i];
+                fd = max(ds[f], 0.0);
+                fi = f;
             }
-        }
-        const float zn = meters(bd), zf = meters(fd);
-        if (zf > zn * 1.2 + 0.1)
+        [branch] if (meters(fd) > meters(bd) * 1.2 + 0.1)
         {
+            const float2 fm = mB(o + DIRS[(fi - 1) & 7] * (1 + ((fi - 1) >> 3)));
             float best = -1.0;
-            for (int j = 0; j < 17; ++j)
-                if (ds[j] > bd * 0.9)
+            [unroll] for (int j = 0; j < 17; ++j)
+                [branch] if (ds[j] > bd * 0.9)
                 {
-                    const float e = length(ms[j] - fm);
+                    const float2 mj = mB(o + (j == 0 ? int2(0, 0) : DIRS[(j - 1) & 7] * (1 + ((j - 1) >> 3))));
+                    const float e = length(mj - fm);
                     if (e > best)
                     {
                         best = e;
-                        bm = ms[j];
+                        bm = mj;
                     }
                 }
         }
     }
+    // z: the nearest depth of the 3x3, which the resolve asks for too (near_edge), of this frame and the one before.
     dil[o] = float4(bm, max(bd, 0.0), 1.0);
 }
 #elif PASS == 0 // ---------------- clear: keys and level 0 ----------------
@@ -252,19 +251,12 @@ float4 out_of(float3 c, float a)
         return float4(pq_decode(c / 255.0), a);
     return float4(saturate(c / 255.0), a / 255.0);
 }
-// is a texel next to this one clearly nearer than zP? (a background sample taken right beside something nearer
-// carries its color: soft edges)
+// is a texel next to this one, its corners included, clearly nearer than zP? (a background sample taken right beside
+// something nearer carries its color: soft edges) The nearest of the 3x3 is what the prep pass kept, for both frames.
 bool near_edge(bool inA_, int2 q, float zP)
 {
-    // The corners too (Lokes 1.1): without them each step of an outline left one dot of it, a dotted line in the sky.
-    const int2 AROUND[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
-    for (int k = 0; k < 8; ++k)
-    {
-        const int2 n = q + AROUND[k];
-        if (meters(inA_ ? rzA(n) : rzB(n)) < zP * 0.8 - 0.1)
-            return true;
-    }
-    return false;
+    const float rz = inA_ ? dilA[clamp(q, int2(0, 0), int2(rszA) - 1)].z : dil[clamp(q, int2(0, 0), int2(rsz) - 1)].z;
+    return meters(rz) < zP * 0.8 - 0.1;
 }
 // A background sample beside something nearer, taken again two or three texels off, at the first place clear of it
 // (Lokes 1.1): the depth is coarser than the picture, so on that thing's outline it says background where the picture
@@ -272,13 +264,13 @@ bool near_edge(bool inA_, int2 q, float zP)
 // where no place is clear, the sample stays.
 float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, float4 was)
 {
-    for (int i = 0; i < 16; ++i)
+    [loop] for (int i = 0; i < 16; ++i)
     {
         const int d = i & 7;
         const float2 way = float2(d == 0 || d > 5 ? 1.0 : (d == 2 || d == 3 || d == 4) ? -1.0 : 0.0, d == 1 || d == 2 || d == 6 ? 1.0 : (d == 4 || d == 5 || d == 7) ? -1.0 : 0.0);
         const float2 at = q + way * (i < 8 ? 2.0 : 3.0) * k;
         const int2 n = int2(at / k);
-        if (all(at >= float2(0.0, 0.0)) && all(at < float2(osz)) && meters(inA_ ? rzA(n) : rzB(n)) >= zP * 0.8 - 0.1 && !near_edge(inA_, n, zP))
+        if (all(at >= float2(0.0, 0.0)) && all(at < float2(osz)) && !near_edge(inA_, n, zP))
             return bilinear(s, at);
     }
     return was;
@@ -305,7 +297,7 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
     // A gap because B's part has left the frame, not because something covers it (at speed: a line and a box along the
     // bottom and right): B's own motion continued past the frame edge, followed back to the last place inside the frame.
     bool offB = false;
-    if (hole && (flags & F_NOCORE) == 0u)
+    [branch] if (hole && (flags & F_NOCORE) == 0u)
     {
         float2 M = v.xy;
         const float2 pr = (float2(p) + 0.5) / sc, rlim = float2(rsz);
@@ -341,7 +333,7 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
     // motion of the object that left, a block-shaped ghost beside the character on camera turns. Candidates: that fill,
     // then A's own motion followed to this place; a candidate is valid when A, where it lands, moves the way it
     // assumes; of the valid ones the farthest wins.
-    if (hole && !offB && (flags & F_NOGAP) == 0u)
+    [branch] if (hole && !offB && (flags & F_NOGAP) == 0u)
     {
         float2 cm = v.xy;
         float3 best = v.xyz, near_ = v.xyz;
@@ -412,9 +404,9 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
             visB = false;
         else
         {
-            if (eA)
+            [branch] if (eA)
                 cA = beside(true, frameA, qA, scA, zE, cA);
-            if (eB)
+            [branch] if (eB)
                 cB = beside(false, frameB, qB, sc, zE, cB);
         }
     }
@@ -464,7 +456,7 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
                 }
             }
         }
-        if (want)
+        [branch] if (want)
         {
             const float3 A0 = lp5(frameA, float2(p)), B0 = lp5(frameB, float2(p));
             const float3 d0 = abs(A0 - B0);
@@ -488,7 +480,7 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
     // text that is not in the title's interface plane (subtitles): the place and at least three of its four neighbors
     // 2 px away unchanged between A and B
     bool text_here = false;
-    if (du < 2.5 && length(m) > 2.0 && !thin)
+    [branch] if (du < 2.5 && length(m) > 2.0 && !thin)
     {
         int ns = 0;
         for (int k = 0; k < 4; ++k)
@@ -552,6 +544,9 @@ float4 beside(bool inA_, Texture2D<float4> s, float2 q, float2 k, float zP, floa
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float2 near_motion(int2 q)
 {
+    // Over MVFG's own frames the prep pass has worked this out.
+    [branch] if (pad0 != 0u)
+        return dil[clamp(q, int2(0, 0), int2(rsz) - 1)].xy;
     float nearest = -1.0;
     int2 at = q;
     for (int y = -1; y <= 1; ++y)

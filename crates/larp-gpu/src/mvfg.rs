@@ -37,8 +37,8 @@ pub(crate) const MOST: u32 = 5;
 const LEVELS: usize = 6;
 
 /// Descriptors in one generated frame's table: t0-t5, then u0 (dilated motion), u1 (keys), u2-u8 (the levels),
-/// u9 (the output).
-const TABLE: u32 = 16;
+/// u9 (the output), u10 (the frame before's dilated motion).
+const TABLE: u32 = 17;
 const SRVS: u32 = 6;
 
 /// Tables in our heap, used as a ring: each lasts until its list has run.
@@ -302,7 +302,7 @@ fn together() -> bool {
 }
 
 /// The frame before: our copies of its picture, depth and motion vectors, the part of the latter in use and their
-/// scale; `valid` once a generation has copied them. And the lanes made so far: at least one, one more for each
+/// scale, and which of the two dilated motions is its (this frame's goes to the other); `valid` once a generation has copied them. And the lanes made so far: at least one, one more for each
 /// frame generated at once ([`together`]; about 10 MB each at a render size of 1120x624).
 struct History {
     lanes: Vec<Lane>,
@@ -311,6 +311,7 @@ struct History {
     vectors: Option<ID3D12Resource>,
     render: [u32; 2],
     vectors_scale: [f32; 2],
+    dilated: usize,
     valid: bool,
 }
 
@@ -319,7 +320,9 @@ pub(crate) struct Context {
     size: [u32; 2],
     format: DXGI_FORMAT,
     render: [u32; 2],
-    dilated: ID3D12Resource,
+    /// The prep pass's motion, of this frame and of the one before, taking turns: the resolve asks both for the
+    /// nearest depth beside a place.
+    dilated: [ID3D12Resource; 2],
     level_size: Vec<[u32; 2]>,
     history: Mutex<History>,
     /// The card memory it took, in bytes.
@@ -398,12 +401,13 @@ impl Context {
         shared(&host.device)?;
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        let dilated = make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion")?;
+        let dilate = || make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion");
+        let dilated = [dilate()?, dilate()?];
         let elements = u64::from(render[0].max(1)) * u64::from(render[1].max(1));
         let level_size = level_sizes(render);
         let lane = Lane::make(render, &level_size)?;
         let picture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "the picture before")?;
-        let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 2 + elements * 4 + 4 * u64::from(size[0]) * u64::from(size[1]);
+        let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 3 + elements * 4 + 4 * u64::from(size[0]) * u64::from(size[1]);
         Ok(Context {
             size,
             format,
@@ -417,6 +421,7 @@ impl Context {
                 vectors: None,
                 render: [0, 0],
                 vectors_scale: [0.0, 0.0],
+                dilated: 0,
                 valid: false,
             }),
             memory,
@@ -533,6 +538,7 @@ impl Context {
             // SAFETY: a live resource.
             unsafe { r.GetDesc() }.Format
         };
+        let ours = 1 - history.dilated;
         let mut tables = Vec::with_capacity(count);
         for k in 0..count {
             let lane = &history.lanes[k % lanes];
@@ -544,7 +550,8 @@ impl Context {
             srv(f.vectors, format_of(f.vectors), cpu(3));
             srv(&depth_a, format_of(&depth_a), cpu(4));
             srv(&vectors_a, format_of(&vectors_a), cpu(5));
-            uav_tex(&self.dilated, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(6));
+            uav_tex(&self.dilated[ours], DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(6));
+            uav_tex(&self.dilated[1 - ours], DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(16));
             let keys = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: DXGI_FORMAT_R32_UINT,
                 ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
@@ -591,9 +598,8 @@ impl Context {
             };
             list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
             list.SetComputeRootSignature(&shared.root);
-            if !show_b {
-                dispatch(PREP, &tables[..1], &[base], f.render);
-            }
+            // With no frame before too: the next generation reads this one's as the frame before's.
+            dispatch(PREP, &tables[..1], &[base], f.render);
             for (part, tables) in tables.chunks(lanes).enumerate() {
                 let mut cs: Vec<Constants> =
                     (0..tables.len()).map(|k| Constants { t: time_of(part * lanes + k, count), ..base }).collect();
@@ -640,6 +646,7 @@ impl Context {
             copy(f.vectors, &vectors_a);
         }
         history.render = f.render;
+        history.dilated = ours;
         history.vectors_scale = f.vectors_scale;
         history.valid = true;
         Ok(())
