@@ -83,7 +83,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
+    D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
     D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
     D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
@@ -1259,6 +1259,21 @@ struct Pictures {
     made_for: (u32, u32, i32),
     /// Width, height and format of each of the title's planes over it.
     over_for: Vec<(u64, u32, i32)>,
+    /// The generation ran on a compute queue ([`crate::computeq`]), which left them in its states: the next
+    /// list that shows one takes them back to rest.
+    working: AtomicBool,
+}
+
+impl Pictures {
+    /// Records them taken from the states the generation needs (`working`: the kept one read, the generated ones
+    /// written) to rest.
+    fn to_rest(&self, list: &ID3D12GraphicsCommandList) {
+        let mut back: Vec<_> =
+            self.generated.iter().map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST)).collect();
+        back.push(transition(&self.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST));
+        // SAFETY: an open list; our textures in the states named.
+        unsafe { list.ResourceBarrier(&back) };
+    }
 }
 
 /// What a generator's feature is made for: one is made again when any of
@@ -1371,6 +1386,13 @@ struct Presenting {
     shown_sent: u64,
     shown_lists: Vec<OwnList>,
     shown_retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
+    /// Lokes: the lists that generate on the compute queue ([`crate::computeq`]), on `fence` as `lists` are.
+    apart_lists: Vec<OwnList>,
+    /// `sent` was signalled by one of those: the graphics queue waits for it before our next list there.
+    apart: bool,
+    /// `shown_fence`'s value behind the last list on the present queue that took the pictures back to rest
+    /// ([`Pictures::to_rest`]).
+    rested: u64,
     /// The pictures still to show of the title's last frame, with their times.
     waiting: VecDeque<(Instant, Shown)>,
     /// The title's last present, and the time between its presents.
@@ -1430,6 +1452,9 @@ impl Presenting {
             shown_sent: 0,
             shown_lists: Vec::new(),
             shown_retiring: Vec::new(),
+            apart_lists: Vec::new(),
+            apart: false,
+            rested: 0,
             waiting: VecDeque::new(),
             last: None,
             interval: Duration::from_micros(33_333),
@@ -1502,6 +1527,16 @@ impl Presenting {
                 }
             }
         };
+        // Our textures are written again on this queue: behind the generation on the other, if it was there, and the
+        // list that took them back to rest (long done as a rule; not behind every picture shown since, which may
+        // wait for the window).
+        if std::mem::take(&mut self.apart) {
+            let waited = host.wait_own(&self.fence, self.sent).and_then(|()| host.wait_own(&self.shown_fence, self.rested));
+            if let Err(e) = waited {
+                tracing::warn!(error = %e, "frame generation: the graphics queue could not be told to wait");
+                return false;
+            }
+        }
         let own = &mut self.lists[index];
         // SAFETY: the list's last run has finished; `record` records into
         // an open list; the list is closed before it runs.
@@ -1528,6 +1563,44 @@ impl Presenting {
                 false
             }
         }
+    }
+
+    /// Lokes: records with `record` the generation into a list of the compute type and runs it on the compute queue
+    /// ([`crate::computeq`]) behind our list sent last, signalling our fence behind it. False if it did not run. No
+    /// card times.
+    fn run_apart(&mut self, host: &Host, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> bool {
+        // SAFETY: our fence.
+        let finished = unsafe { self.fence.GetCompletedValue() };
+        // SAFETY: plain object creation; a list whose last run has finished; it is closed before it runs.
+        let ran = unsafe {
+            (|| -> windows::core::Result<()> {
+                let index = match self.apart_lists.iter().position(|l| l.sent <= finished) {
+                    Some(i) => i,
+                    None => {
+                        let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
+                        let list: ID3D12GraphicsCommandList =
+                            host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COMPUTE, &allocator, None)?;
+                        list.Close()?;
+                        self.apart_lists.push(OwnList { allocator, list, sent: 0, zones: Default::default() });
+                        self.apart_lists.len() - 1
+                    }
+                };
+                let own = &mut self.apart_lists[index];
+                own.allocator.Reset()?;
+                own.list.Reset(&own.allocator, None)?;
+                record(&own.list);
+                own.list.Close()?;
+                crate::computeq::run(host, &own.list, &self.fence, self.sent)?;
+                self.sent += 1;
+                own.sent = self.sent;
+                self.apart = true;
+                Ok(())
+            })()
+        };
+        if let Err(e) = &ran {
+            tracing::warn!(error = %e, "frame generation: a list of ours did not run on the compute queue");
+        }
+        ran.is_ok()
     }
 
     /// Keeps `thing` until the list of ours run last has finished.
@@ -1622,7 +1695,11 @@ impl Presenting {
         // Lokes: on the present queue, after what the picture's lists of ours made on the graphics queue
         // (`crate::presentq`); else on the graphics queue, behind everything sent to it.
         let on_present = crate::presentq::on();
+        let working = pictures.working.swap(false, Relaxed);
         let record = |list: &ID3D12GraphicsCommandList, _: &crate::cardzones::OwnerLanded| {
+            if working {
+                pictures.to_rest(list);
+            }
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1656,6 +1733,13 @@ impl Presenting {
             }
         };
         let ran = if on_present { self.run_shown(host, record) } else { self.run(host, CARD_SHOWN, record) };
+        if working {
+            if !ran {
+                pictures.working.store(true, Relaxed);
+            } else if on_present {
+                self.rested = self.shown_sent;
+            }
+        }
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             if on_present {
@@ -1748,7 +1832,7 @@ impl Presenting {
                 Some((texture(&desc, OVER_REST)?, plane.1))
             })
             .collect::<Option<Vec<_>>>()?;
-        let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for });
+        let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for, working: AtomicBool::new(false) });
         if let Some(old) = self.pictures.replace(made.clone()) {
             self.retire(Box::new(old));
         }
@@ -2261,6 +2345,21 @@ fn switch(
     wanted
 }
 
+/// What MVFG is given of a frame, but for what [`crate::mvfg::Context::take`] took.
+fn mvfg_frame<'a>(pictures: &'a Pictures, inputs: &Inputs, size: [u32; 2], format: DXGI_FORMAT, reset: bool) -> crate::mvfg::Frame<'a> {
+    crate::mvfg::Frame {
+        picture: &pictures.kept,
+        outputs: &pictures.generated,
+        size,
+        format,
+        render: inputs.vectors_size,
+        vectors_scale: inputs.vectors_scale,
+        planes: inputs.planes,
+        depth_inverted: inputs.depth_inverted,
+        reset,
+    }
+}
+
 /// The title presents `shown` (a title texture's host copy of `size`)
 /// with the planes `over` it, in a window of `window`; `format` is the
 /// swap chain's, which fits `shown`. True: its picture is shown by us,
@@ -2391,7 +2490,13 @@ pub(crate) fn present(
     // The colour without the interface is only wanted where the interface is no
     // plane of the present ([`crate::hudless`]).
     let hudless = if over.is_empty() { hudless } else { None };
-    let ran = p.run(host, CARD_KEPT, |list, zones| {
+    // Lokes: MVFG's frames on the compute queue, beside the title's next frame.
+    let apart = generator == Generator::Mvfg && crate::computeq::on(host);
+    let mut ran = p.run(host, CARD_KEPT, |list, zones| {
+        // (No list showed a picture since the last generation there.)
+        if pictures.working.swap(false, Relaxed) {
+            pictures.to_rest(list);
+        }
         if feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2526,28 +2631,12 @@ pub(crate) fn present(
                         }
                     }
                     Of::Mvfg(context) => {
-                        let frame = crate::mvfg::Frame {
-                            depth: &inputs.copies.depth,
-                            vectors: &inputs.copies.vectors,
-                            picture: &pictures.kept,
-                            outputs: &pictures.generated,
-                            size,
-                            format,
-                            render: inputs.vectors_size,
-                            vectors_scale: inputs.vectors_scale,
-                            planes: inputs.planes,
-                            depth_inverted: inputs.depth_inverted,
-                            reset,
-                        };
-                        failure = context.generate(list, &frame).err();
+                        failure = context.take(list, &inputs.copies.depth, &inputs.copies.vectors).err();
+                        if failure.is_none() && !apart {
+                            failure = context.generate(list, &mvfg_frame(&pictures, &inputs, size, format, reset)).err();
+                        }
                     }
                 }
-                let to_show: Vec<_> = pictures
-                    .generated
-                    .iter()
-                    .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
-                    .collect();
-                list.ResourceBarrier(&to_show);
                 if let Some(hudless) = &hudless {
                     list.ResourceBarrier(&[transition(
                         hudless,
@@ -2556,9 +2645,25 @@ pub(crate) fn present(
                     )]);
                 }
             }
-            list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
+            match &feature {
+                // Left as the generation needs them, on the other queue.
+                Some(_) if apart && failure.is_none() => pictures.working.store(true, Relaxed),
+                Some(_) => pictures.to_rest(list),
+                None => list.ResourceBarrier(&[transition(
+                    &pictures.kept,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    PICTURE_REST,
+                )]),
+            }
         }
     });
+    if ran && apart && failure.is_none()
+        && let Some(Feature { of: Of::Mvfg(context), .. }) = feature.as_deref()
+    {
+        ran = p.run_apart(host, |list| {
+            failure = context.generate(list, &mvfg_frame(&pictures, &inputs, size, format, reset)).err();
+        });
+    }
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
     match made {

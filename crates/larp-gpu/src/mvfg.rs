@@ -10,7 +10,8 @@
 //! screen, text outside the interface plane).
 //!
 //! It is given what FSR's generation is given ([`Frame`]) and keeps the rest itself: the frame before's picture,
-//! depth and motion vectors, copied at the end of each generation into textures of its own. The first frame after it
+//! copied at the end of each generation into a texture of its own, and both frames' depth and motion vectors
+//! ([`Context::take`], on the title's queue, so that the generation may run on another: [`crate::computeq`]). The first frame after it
 //! is made, or after a reset, has no frame before: the generated frames are the title's picture.
 //!
 //! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
@@ -111,10 +112,7 @@ const _: () = assert!(size_of::<Constants>() == CONSTANTS as usize * 4);
 
 /// What one generation is given.
 pub(crate) struct Frame<'a> {
-    /// Our copies of the frame's depth and motion vectors, in the state of a shader's read outside the pixel stage.
-    pub depth: &'a ID3D12Resource,
-    pub vectors: &'a ID3D12Resource,
-    /// The title's picture, in the same state; and the generated ones' textures, in the state of unordered access.
+    /// The title's picture, in the state of a shader's read outside the pixel stage; and the generated ones' textures, in the state of unordered access.
     /// Each is left as it was.
     pub picture: &'a ID3D12Resource,
     pub outputs: &'a [ID3D12Resource],
@@ -309,6 +307,10 @@ struct History {
     picture: ID3D12Resource,
     depth: Option<ID3D12Resource>,
     vectors: Option<ID3D12Resource>,
+    /// This frame's depth and motion vectors ([`Context::take`]), which become those of the frame before.
+    taken: Option<[ID3D12Resource; 2]>,
+    /// Those of another size or format, which a list may still name (few: a context is made for one render size).
+    old: Vec<ID3D12Resource>,
     render: [u32; 2],
     vectors_scale: [f32; 2],
     dilated: usize,
@@ -394,6 +396,43 @@ fn write_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
     }
 }
 
+/// A texture like `r`, less what only its own use needs.
+fn like(r: &ID3D12Resource) -> D3D12_RESOURCE_DESC {
+    // SAFETY: a live resource.
+    let mut d = unsafe { r.GetDesc() };
+    d.Alignment = 0;
+    d.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    d
+}
+
+/// Whether `ours` has `theirs`' size and format.
+fn fits(ours: &Option<ID3D12Resource>, theirs: &ID3D12Resource) -> bool {
+    ours.as_ref().is_some_and(|o| {
+        // SAFETY: live resources.
+        let (a, b) = unsafe { (o.GetDesc(), theirs.GetDesc()) };
+        (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
+    })
+}
+
+/// Records `from` copied to `to`, both read by shaders outside the pixel stage before and after.
+///
+/// # Safety
+/// An open list; live resources alike in size and format, in that state.
+unsafe fn keep(list: &ID3D12GraphicsCommandList, from: &ID3D12Resource, to: &ID3D12Resource) {
+    // SAFETY: the caller's.
+    unsafe {
+        list.ResourceBarrier(&[
+            transition(from, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            transition(to, HISTORY_REST, D3D12_RESOURCE_STATE_COPY_DEST),
+        ]);
+        list.CopyResource(to, from);
+        list.ResourceBarrier(&[
+            transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            transition(to, D3D12_RESOURCE_STATE_COPY_DEST, HISTORY_REST),
+        ]);
+    }
+}
+
 impl Context {
     /// A context for pictures of `size` and `format`, from inputs of `render` at most.
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2]) -> Result<Context, String> {
@@ -419,6 +458,8 @@ impl Context {
                 picture,
                 depth: None,
                 vectors: None,
+                taken: None,
+                old: Vec::new(),
                 render: [0, 0],
                 vectors_scale: [0.0, 0.0],
                 dilated: 0,
@@ -426,6 +467,30 @@ impl Context {
             }),
             memory,
         })
+    }
+
+    /// Records on `list` the copies of a frame's `depth` and `vectors` (in the state of a shader's read outside the
+    /// pixel stage, left in it) that its generation reads: ahead of [`Context::generate`], on the same list or on
+    /// one of a queue it waits for, once the generation before has run. Err: what failed.
+    pub(crate) fn take(&self, list: &ID3D12GraphicsCommandList, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Result<(), String> {
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let taken = match history.taken.take() {
+            Some(t) if fits(&Some(t[0].clone()), depth) && fits(&Some(t[1].clone()), vectors) => t,
+            other => {
+                history.old.extend(other.into_iter().flatten());
+                [
+                    make_resource(&like(depth), HISTORY_REST, "the frame's depth")?,
+                    make_resource(&like(vectors), HISTORY_REST, "the frame's motion vectors")?,
+                ]
+            }
+        };
+        // SAFETY: an open list; live resources in the states named.
+        unsafe {
+            keep(list, depth, &taken[0]);
+            keep(list, vectors, &taken[1]);
+        }
+        history.taken = Some(taken);
+        Ok(())
     }
 
     /// Records the generation of `f.outputs.len()` frames between the frame before and `f`'s picture on `list`,
@@ -445,25 +510,14 @@ impl Context {
             return Ok(());
         }
         let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
-        // Our copies of the frame's depth and motion vectors for the next generation: like the inputs, made again
-        // when theirs change.
-        let like = |r: &ID3D12Resource| {
-            // SAFETY: a live resource.
-            let mut d = unsafe { r.GetDesc() };
-            d.Alignment = 0;
-            d.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-            d
+        let Some([depth_b, vectors_b]) = history.taken.clone() else {
+            return Err("the frame's depth and motion vectors were not taken".to_owned());
         };
-        let fits = |ours: &Option<ID3D12Resource>, theirs: &ID3D12Resource| {
-            ours.as_ref().is_some_and(|o| {
-                // SAFETY: live resources.
-                let (a, b) = unsafe { (o.GetDesc(), theirs.GetDesc()) };
-                (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
-            })
-        };
-        if !fits(&history.depth, f.depth) || !fits(&history.vectors, f.vectors) {
-            history.depth = Some(make_resource(&like(f.depth), HISTORY_REST, "the depth before")?);
-            history.vectors = Some(make_resource(&like(f.vectors), HISTORY_REST, "the motion vectors before")?);
+        if !fits(&history.depth, &depth_b) || !fits(&history.vectors, &vectors_b) {
+            let before = [history.depth.take(), history.vectors.take()];
+            history.old.extend(before.into_iter().flatten());
+            history.depth = Some(make_resource(&like(&depth_b), HISTORY_REST, "the depth before")?);
+            history.vectors = Some(make_resource(&like(&vectors_b), HISTORY_REST, "the motion vectors before")?);
             history.valid = false;
         }
         let (Some(depth_a), Some(vectors_a)) = (history.depth.clone(), history.vectors.clone()) else {
@@ -546,8 +600,8 @@ impl Context {
             let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: shared.cpu + ((slot + at) * shared.step) as usize };
             srv(&history.picture, f.format, cpu(0));
             srv(f.picture, f.format, cpu(1));
-            srv(f.depth, format_of(f.depth), cpu(2));
-            srv(f.vectors, format_of(f.vectors), cpu(3));
+            srv(&depth_b, format_of(&depth_b), cpu(2));
+            srv(&vectors_b, format_of(&vectors_b), cpu(3));
             srv(&depth_a, format_of(&depth_a), cpu(4));
             srv(&vectors_a, format_of(&vectors_a), cpu(5));
             uav_tex(&self.dilated[ours], DXGI_FORMAT_R16G16B16A16_FLOAT, cpu(6));
@@ -630,21 +684,11 @@ impl Context {
                 }
             }
             // This frame becomes the frame before.
-            let copy = |from: &ID3D12Resource, to: &ID3D12Resource| {
-                list.ResourceBarrier(&[
-                    transition(from, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                    transition(to, HISTORY_REST, D3D12_RESOURCE_STATE_COPY_DEST),
-                ]);
-                list.CopyResource(to, from);
-                list.ResourceBarrier(&[
-                    transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                    transition(to, D3D12_RESOURCE_STATE_COPY_DEST, HISTORY_REST),
-                ]);
-            };
-            copy(f.picture, &history.picture);
-            copy(f.depth, &depth_a);
-            copy(f.vectors, &vectors_a);
+            keep(list, f.picture, &history.picture);
         }
+        history.depth = Some(depth_b);
+        history.vectors = Some(vectors_b);
+        history.taken = Some([depth_a, vectors_a]);
         history.render = f.render;
         history.dilated = ours;
         history.vectors_scale = f.vectors_scale;

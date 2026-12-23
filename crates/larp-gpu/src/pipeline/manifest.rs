@@ -56,7 +56,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 78] = [
+const RUNTIME_ONLY: [&str; 79] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -183,6 +183,7 @@ const RUNTIME_ONLY: [&str; 78] = [
     // Lokes: the swap chain on a present queue of its own while frame generation runs: no pipeline.
     "LARP_PRESENT_QUEUE",
     "LARP_MVFG_TOGETHER",
+    "LARP_MVFG_ASYNC",
     "LARP_SMALL_HEAPS",
 ];
 /// Nor do those with these prefixes.

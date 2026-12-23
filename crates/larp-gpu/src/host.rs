@@ -10043,6 +10043,13 @@ impl Host {
         Ok(())
     }
 
+    /// The graphics queue runs nothing sent to it from here on before `fence` reaches `value` (Lokes: a generation on
+    /// `crate::computeq`'s queue, or a picture shown on the present queue).
+    pub(crate) fn wait_own(&self, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
+        // SAFETY: our queue and the caller's fence, at a value whose signal is on its queue.
+        unsafe { self.queues[crate::queues::GRAPHICS].Wait(fence, value) }
+    }
+
     /// Sends `list`, a closed list of ours (the present's copy), as a
     /// flight ([`late`]): not waited for, settled with the
     /// others. The caller keeps the list and does not reset it before the
