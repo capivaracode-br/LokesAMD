@@ -26,7 +26,7 @@ pub struct Summary {
 }
 
 /// The line without colour codes and NULs.
-fn clean(line: &str) -> String {
+pub fn clean(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
@@ -45,7 +45,7 @@ fn clean(line: &str) -> String {
 }
 
 /// Seconds of the day in `2026-12-18T00:24:00.044677Z`, with the day as a count of seconds.
-fn stamp(line: &str) -> Option<f64> {
+pub fn stamp(line: &str) -> Option<f64> {
     let b = line.as_bytes();
     if b.len() < 19 || b[10] != b'T' || b[13] != b':' {
         return None;
@@ -62,6 +62,13 @@ fn number_before(line: &str, word: &str) -> Option<f64> {
     line[..at].split_whitespace().last()?.trim_end_matches('%').parse().ok()
 }
 
+/// The frame rate and the draws a frame, where `line` (clean) is the frame line.
+pub fn frame_line(line: &str) -> Option<(f64, u32)> {
+    let rest = &line[line.find("larp_gpu::host: ")? + 16..];
+    let fps = rest.split_once(" fps,")?.0.trim().parse().ok()?;
+    Some((fps, number_before(rest, "draws/frame").unwrap_or(0.0) as u32))
+}
+
 pub fn parse(text: &str) -> Summary {
     let mut s = Summary::default();
     let mut start = None;
@@ -73,13 +80,8 @@ pub fn parse(text: &str) -> Summary {
             s.first = line.get(..19).map(str::to_owned);
         }
         let rel = t.zip(start).map_or(0.0, |(t, s0)| t - s0);
-        if let Some(at) = line.find("larp_gpu::host: ") {
-            let rest = &line[at + 16..];
-            if let Some(fps) = rest.split(" fps,").next().filter(|_| rest.contains(" fps,")).and_then(|v| v.trim().parse::<f64>().ok()) {
-                let draws = number_before(rest, "draws/frame").unwrap_or(0.0) as u32;
-                let busy = number_before(rest, "busy").map(|b| b as u32);
-                s.samples.push(Sample { t: rel, fps, draws, busy });
-            }
+        if let Some((fps, draws)) = frame_line(&line) {
+            s.samples.push(Sample { t: rel, fps, draws, busy: number_before(&line, "busy").map(|b| b as u32) });
         }
         if line.contains("hitch: a frame of ") {
             if let Some(ms) = line.split("hitch: a frame of ").nth(1).and_then(|r| r.split(' ').next()).and_then(|v| v.parse().ok()) {

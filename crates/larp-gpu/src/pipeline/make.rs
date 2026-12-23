@@ -1724,6 +1724,7 @@ fn progress() {
         let mut shown: Option<(u64, u64, bool)> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
+        let mut said: Option<Instant> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if (keep_graphics_pipelines() || keep_drawn_pipelines_enabled())
@@ -1799,6 +1800,11 @@ fn progress() {
                 }
             } else {
                 empty_since = None;
+                // For who waits outside the picture: the Lokes launcher reads this line (its `live.rs`).
+                if hold && said.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                    said = Some(Instant::now());
+                    tracing::info!(made, of, compiled, "pipelines: being made");
+                }
             }
             if (hold || of >= SHOWN_FROM) && shown != Some((made, of, loading_cache)) {
                 shown = Some((made, of, loading_cache));

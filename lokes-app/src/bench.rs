@@ -1,7 +1,7 @@
 //! The VIrage runs in bench\: each folder's run.json, read into what the
 //! Benchmark page shows and compares.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub struct Pass {
     pub part: String,
@@ -11,7 +11,6 @@ pub struct Pass {
 }
 
 pub struct Run {
-    pub folder: PathBuf,
     /// The folder's name: the run's start time and an id.
     pub name: String,
     pub status: String,
@@ -55,7 +54,6 @@ pub fn parse(folder: &Path, json: &str) -> Option<Run> {
     });
     let summary = d.get("summary").cloned().unwrap_or(serde_json::Value::Null);
     Some(Run {
-        folder: folder.to_owned(),
         name: folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         status: text(&d, "status"),
         failure,

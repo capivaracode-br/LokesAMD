@@ -167,13 +167,13 @@ pub fn recommend(pc: &Pc) -> Recommended {
     extra.push(("async_compute", if pc.threads >= 12 { "6" } else if pc.threads >= 8 { "on" } else { "off" }));
     let (series_s, preset, mut why) = if gb < 7.0 {
         extra.push(("texture_detail", "1"));
-        (true, "Desempenho", format!("{gb:.0} GB de VRAM: Series S, predefinição Desempenho e texturas um nível abaixo pra caber."))
+        (true, "Desempenho", "Pra ela: Series S, Desempenho e texturas um nível abaixo, pra caber.".to_owned())
     } else if gb < 11.0 {
-        (true, "Equilibrado", format!("{gb:.0} GB de VRAM: Series S e Equilibrado, o que o Lokes foi ajustado pra rodar (placas de 8 GB)."))
+        (true, "Equilibrado", "Pra ela: Series S e Equilibrado, o que o Lokes foi ajustado pra rodar.".to_owned())
     } else if gb < 15.0 {
-        (false, "Equilibrado", format!("{gb:.0} GB de VRAM: cabe o Series X; Equilibrado pra segurar o fps."))
+        (false, "Equilibrado", "Pra ela: cabe o Series X, com Equilibrado pra segurar o fps.".to_owned())
     } else {
-        (false, "Qualidade", format!("{gb:.0} GB de VRAM: Series X e Qualidade, sobra memória."))
+        (false, "Qualidade", "Pra ela: Series X e Qualidade, sobra memória.".to_owned())
     };
     if pc.ram_gb > 0 && pc.ram_gb < 16 {
         why.push_str(&format!(" Só {} GB de RAM: feche o navegador antes de jogar.", pc.ram_gb));

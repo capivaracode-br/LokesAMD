@@ -19,6 +19,34 @@ pub struct Spec {
     pub default: &'static str,
 }
 
+/// `s` as a search compares it: small letters, without accents.
+fn plain(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'ê' => 'e',
+            'í' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' | 'ü' => 'u',
+            'ç' => 'c',
+            '_' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+impl Spec {
+    /// Whether every word of `search` is in the option's name, help, key or choices.
+    pub fn matches(&self, search: &str) -> bool {
+        let mut all = plain(&format!("{} {} {}", self.label, self.help, self.key));
+        if let Kind::Choice(choices) = &self.kind {
+            choices.iter().for_each(|c| all.push_str(&plain(&format!(" {}", shown(c)))));
+        }
+        plain(search).split_whitespace().all(|w| all.contains(w))
+    }
+}
+
 /// A group of options on the Opções page.
 pub struct Group {
     pub title: &'static str,
@@ -29,7 +57,7 @@ const ON_OFF: &[&str] = &["off", "on"];
 
 pub const GROUPS: &[Group] = &[
     Group {
-        title: "Tecnologias Lokes",
+        title: "Lokes",
         specs: &[
             Spec { key: "nitidez", label: "Nitidez (anti-ghosting)", help: "Nosso anti-ghosting na geração de quadros do FSR. Ligado é o normal.", kind: Kind::Choice(&["off", "on", "0.5", "0.7", "0.9", "debug"]), default: "on" },
             Spec { key: "nitidez_vetores", label: "Vetores da Nitidez", help: "Troque para Invertido só se o ghosting piorar com a Nitidez ligada.", kind: Kind::Choice(&["normal", "invertido"]), default: "normal" },
@@ -57,7 +85,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        title: "Memória e streaming",
+        title: "Memória",
         specs: &[
             Spec { key: "stream_budget", label: "Orçamento de streaming (MB)", help: "'auto' escolhe pela VRAM: 2500 em placas de 8 GB.", kind: Kind::Text, default: "auto" },
             Spec { key: "kept_mips_mb", label: "Mips guardados (MB)", help: "default, auto ou um número de MB.", kind: Kind::Text, default: "auto" },
@@ -69,7 +97,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        title: "Processador e shaders",
+        title: "Processador",
         specs: &[
             Spec { key: "async_compute", label: "Async compute / gravação", help: "6 usa 6 threads de gravação (bom em 6 núcleos).", kind: Kind::Choice(&["off", "on", "6"]), default: "off" },
             Spec { key: "pipeline_workers", label: "Threads de pipelines", help: "Quantas threads montam os pipelines.", kind: Kind::Choice(&["default", "low", "medium", "high", "max"]), default: "default" },
@@ -238,6 +266,15 @@ mod tests {
         assert_eq!(ini.value("chuva"), "off");
         let text = ini.render(&[("vrs".into(), "on".into()), ("chuva".into(), "on".into())]);
         assert_eq!(text, "; cabecalho\r\nvrs = on ; liga o VRS\r\n\r\nnitidez=on\r\nchuva = on\r\n");
+    }
+
+    #[test]
+    fn a_search_finds_with_no_accents_and_by_any_word() {
+        let hits = |q: &str| GROUPS.iter().flat_map(|g| g.specs).filter(|s| s.matches(q)).map(|s| s.key).collect::<Vec<_>>();
+        assert!(hits("geracao de quadros").contains(&"frame_generation"));
+        assert!(hits("VRS").contains(&"vrs"));
+        assert_eq!(hits("stream_budget"), ["stream_budget"]);
+        assert!(hits("batata").is_empty());
     }
 
     #[test]
