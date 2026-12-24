@@ -17,6 +17,8 @@ pub struct Pc {
     pub vram_mb: u64,
     pub ram_gb: u64,
     pub threads: usize,
+    /// The local time's offset from UTC, minutes (Brazil's -3 h is -180).
+    pub utc_offset: i64,
 }
 
 impl Pc {
@@ -77,6 +79,7 @@ Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object {
   if ($m) { "gpu|$($_.DriverDesc)|$m" }
 }
 "ram|$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+"utc|$([int][TimeZoneInfo]::Local.GetUtcOffset([datetime]::Now).TotalMinutes)"
 "#;
 
 /// Reads the PC script's lines.
@@ -93,10 +96,29 @@ pub fn parse_pc(text: &str, threads: usize) -> Option<Pc> {
                 }
             }
             ["ram", bytes] => pc.ram_gb = (bytes.trim().parse::<u64>().unwrap_or(0) as f64 / (1u64 << 30) as f64).round() as u64,
+            ["utc", min] => pc.utc_offset = min.trim().parse().unwrap_or(0),
             _ => {}
         }
     }
     (pc.vram_mb > 0).then_some(pc)
+}
+
+/// The first of Windows' own notes after a time that says how the PC went off: 41, on again with no shutdown before;
+/// 6006, 13 or 1074, shut down as asked.
+fn power_script(utc: &str) -> String {
+    format!(
+        "$t = [datetime]::Parse('{utc}Z', [cultureinfo]::InvariantCulture).ToLocalTime(); \
+         Get-WinEvent -FilterHashtable @{{ LogName = 'System'; Id = 41, 6006, 13, 1074; StartTime = $t }} -ErrorAction SilentlyContinue | \
+         Where-Object {{ $_.ProviderName -match 'Kernel-Power|Kernel-General|EventLog|User32' }} | \
+         Sort-Object TimeCreated | Select-Object -First 1 | ForEach-Object {{ \"id|$($_.Id)\" }}"
+    )
+}
+
+/// Whether Windows says the PC went off with no shutdown after `utc` (a log's time, `2026-12-24T01:15:13`).
+pub fn went_off_after(utc: &str) -> bool {
+    // It goes in a script: a time and nothing else.
+    let time = utc.len() == 19 && utc.bytes().all(|b| b.is_ascii_digit() || b"-:T".contains(&b));
+    time && powershell(&power_script(utc)).is_some_and(|out| out.trim() == "id|41")
 }
 
 /// A tag's numbers: "v1.2.10" → [1, 2, 10].
@@ -212,7 +234,7 @@ mod tests {
 
     #[test]
     fn recommends_by_vram() {
-        let pc = |gb: u64, gpu: &str| Pc { gpu: gpu.into(), vram_mb: gb * 1024, ram_gb: 16, threads: 12 };
+        let pc = |gb: u64, gpu: &str| Pc { gpu: gpu.into(), vram_mb: gb * 1024, ram_gb: 16, threads: 12, utc_offset: 0 };
         let r = recommend(&pc(8, "AMD Radeon RX 7600"));
         assert!(r.series_s);
         assert_eq!(r.preset, "Equilibrado");

@@ -1,6 +1,8 @@
 //! logs\play.log read into what the Logs page shows: the frame line every few
 //! seconds, the hitches, the card's memory, the Raio-X lines and errors.
 
+use crate::session::End;
+
 #[derive(Clone, Copy)]
 pub struct Sample {
     /// Seconds since the log's first line.
@@ -16,13 +18,18 @@ pub struct Sample {
 pub struct Summary {
     pub samples: Vec<Sample>,
     pub hitches: Vec<(f64, f64)>,
-    /// The card's memory at the last hitch line: used and budget, MB.
+    /// The most of the card's memory in use, and the budget then, MB.
     pub memory: Option<(u32, u32)>,
     pub pressure: usize,
     pub raio_x_cpu: Option<String>,
     pub frame_line: Option<String>,
     pub errors: Vec<String>,
     pub first: Option<String>,
+    /// The last line's time, UTC.
+    pub last: Option<String>,
+    pub end: End,
+    /// Frame generation's lines in the world: (pictures a second, late ones, all of them).
+    shown: Vec<(f64, f64, f64)>,
 }
 
 /// The line without colour codes and NULs.
@@ -72,12 +79,16 @@ pub fn frame_line(line: &str) -> Option<(f64, u32)> {
 pub fn parse(text: &str) -> Summary {
     let mut s = Summary::default();
     let mut start = None;
+    let (mut closed, mut removed, mut broke) = (false, false, false);
     for raw in text.lines() {
         let line = clean(raw);
         let t = stamp(&line);
         if let (Some(t), None) = (t, start) {
             start = Some(t);
             s.first = line.get(..19).map(str::to_owned);
+        }
+        if t.is_some() {
+            s.last = line.get(..19).map(str::to_owned);
         }
         let rel = t.zip(start).map_or(0.0, |(t, s0)| t - s0);
         if let Some((fps, draws)) = frame_line(&line) {
@@ -92,10 +103,24 @@ pub fn parse(text: &str) -> Summary {
                 let used = words.next().and_then(|w| w.parse().ok());
                 let budget = words.nth(1).and_then(|w| w.parse().ok());
                 if let (Some(u), Some(b)) = (used, budget) {
-                    s.memory = Some((u, b));
+                    s.use_memory(u, b);
                 }
             }
         }
+        if let Some(mem) = line.split("the card's own in use ").nth(1) {
+            let mut n = mem.split(" MB").filter_map(|p| p.split_whitespace().last()?.parse().ok());
+            if let (Some(u), Some(b)) = (n.next(), n.next()) {
+                s.use_memory(u, b);
+            }
+        }
+        if s.samples.last().is_some_and(|l| l.draws > 500) {
+            if let Some(shown) = shown_line(&line) {
+                s.shown.push(shown);
+            }
+        }
+        closed |= line.contains("suspending (window closed)") || line.contains("title: ending (");
+        removed |= line.contains("host GPU device removed") || line.contains("host GPU failure");
+        broke |= line.contains("panicked at") || line.contains("larp: panic on thread") || line.contains("unhandled exception");
         if line.contains("Lokes VRAM pressure") {
             s.pressure += 1;
         }
@@ -111,10 +136,49 @@ pub fn parse(text: &str) -> Summary {
             s.errors.push(line.get(..line.len().min(300)).unwrap_or("").to_owned());
         }
     }
+    s.end = match (removed, closed, broke) {
+        (true, ..) => End::Driver,
+        (_, true, _) => End::Normal,
+        (.., true) => End::Broke,
+        _ => End::Cut,
+    };
     s
 }
 
+/// Frame generation's line: the pictures a second, the late ones and all of them.
+fn shown_line(line: &str) -> Option<(f64, f64, f64)> {
+    let rest = line.split("frame generation shown: ").nth(1)?;
+    let [rate, made, own, late] = [" pictures/s", " generated", " the title's", " late"].map(|w| {
+        let at = rest.find(w)?;
+        rest[..at].rsplit(['(', ' ']).next()?.parse::<f64>().ok()
+    });
+    let late = late?;
+    Some((rate?, late, made? + own? + late))
+}
+
 impl Summary {
+    fn use_memory(&mut self, used: u32, budget: u32) {
+        if self.memory.is_none_or(|(most, _)| used > most) {
+            self.memory = Some((used, budget));
+        }
+    }
+
+    /// Seconds in the world: between its lines, one after the other.
+    pub fn played(&self) -> f64 {
+        self.samples.windows(2).filter(|w| w[0].draws > 500 && w[1].draws > 500).map(|w| (w[1].t - w[0].t).clamp(0.0, 30.0)).sum()
+    }
+
+    /// Pictures a second on the screen in the world, where frame generation ran.
+    pub fn shown(&self) -> Option<f64> {
+        (!self.shown.is_empty()).then(|| self.shown.iter().map(|s| s.0).sum::<f64>() / self.shown.len() as f64)
+    }
+
+    /// The share of the pictures that came late and were left out.
+    pub fn late(&self) -> Option<f64> {
+        let (late, all) = self.shown.iter().fold((0.0, 0.0), |(l, a), s| (l + s.1, a + s.2));
+        (all > 0.0).then(|| late / all)
+    }
+
     /// The frame lines in the world: more than 500 draws a frame (menus and loading draw a handful).
     pub fn world(&self) -> impl Iterator<Item = &Sample> {
         self.samples.iter().filter(|s| s.draws > 500)

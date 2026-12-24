@@ -267,7 +267,11 @@ $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 $log = Join-Path $logs 'play.log'
 # O log da partida anterior fica como play-anterior.log (e um .err que nao foi juntado, como play-anterior.err).
-if (Test-Path $log) { Move-Item -LiteralPath $log (Join-Path $logs 'play-anterior.log') -Force }
+if (Test-Path $log) {
+    Move-Item -LiteralPath $log (Join-Path $logs 'play-anterior.log') -Force
+    # O .err que esta la e de uma partida mais antiga: ficaria junto do log errado.
+    Remove-Item -LiteralPath (Join-Path $logs 'play-anterior.err') -Force -ErrorAction SilentlyContinue
+}
 if (Test-Path "$log.err") { Move-Item -LiteralPath "$log.err" (Join-Path $logs 'play-anterior.err') -Force }
 Set-Location $here
 $args_ = @('run', "`"$title`"", '--execute')

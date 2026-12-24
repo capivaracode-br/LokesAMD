@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// The title's folder inside `data\`.
 const TITLE: &str = "7952987A";
 /// The folders of the title's data a backup holds.
-const SAVED: [&str; 2] = ["saves", "storage"];
+pub const SAVED: [&str; 2] = ["saves", "storage"];
 
 /// A backup or a profile: its name and when it was made (seconds since 1970).
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +78,7 @@ fn local_offset() -> i64 {
 }
 
 /// The civil date of days since 1970-01-01.
-fn civil(days: i64) -> (i64, u32, u32) {
+pub fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -116,7 +116,10 @@ pub fn backups(root: &Path) -> Vec<Entry> {
 /// Backs up the saves into `backups\<stamp><note>`; its folder.
 pub fn backup(root: &Path, note: &str) -> std::io::Result<PathBuf> {
     let data = title_data(root);
-    let to = root.join("backups").join(format!("{}{note}", stamp_now()));
+    // One of its own, even with two in a second: a backup never goes into another.
+    let name = format!("{}{note}", stamp_now());
+    let all = root.join("backups");
+    let to = (1..).map(|n| all.join(if n == 1 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap_or_else(|| all.join(&name));
     let mut any = false;
     for part in SAVED {
         let from = data.join(part);

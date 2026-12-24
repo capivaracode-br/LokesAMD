@@ -8,10 +8,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod bench;
+mod games;
 mod live;
 mod logs;
 mod manage;
 mod options;
+mod session;
 mod system;
 mod ui;
 
@@ -44,6 +46,13 @@ struct Running {
     since: Instant,
 }
 
+/// A change of game asked for.
+#[derive(Clone, PartialEq)]
+enum Change {
+    Begin,
+    GoTo(String),
+}
+
 struct App {
     root: PathBuf,
     page: Page,
@@ -71,6 +80,12 @@ struct App {
     // Logs
     log_name: &'static str,
     log: Option<logs::Summary>,
+    /// The last sessions, the newest first (session.rs).
+    sessions: Vec<session::Session>,
+    /// The session whose log stops short that Windows is asked about, and its answer: whether the PC went off.
+    asked: Option<String>,
+    went_off: std::sync::Arc<std::sync::Mutex<Option<(session::Session, bool)>>>,
+    ctx: egui::Context,
     // Jogar's steps
     /// The steps are open though all are done.
     steps: bool,
@@ -91,6 +106,10 @@ struct App {
     backups: Vec<manage::Entry>,
     profiles: Vec<manage::Entry>,
     profile_name: String,
+    /// The games that wait, and the one to begin or go to once confirmed (games.rs).
+    others: Vec<(String, u64)>,
+    game_name: String,
+    confirm_game: Option<Change>,
     /// A restore asked for, waiting for its confirmation.
     confirm_restore: Option<PathBuf>,
     /// The update asked for once: the next click installs it.
@@ -138,6 +157,10 @@ impl App {
             compare: 0,
             log_name: "play.log",
             log: None,
+            sessions: Vec::new(),
+            asked: None,
+            went_off: Default::default(),
+            ctx: egui_ctx.clone(),
             game_dir: None,
             cache_bytes: 0,
             found: system::start({
@@ -149,6 +172,9 @@ impl App {
             backups: Vec::new(),
             profiles: Vec::new(),
             profile_name: String::new(),
+            others: Vec::new(),
+            game_name: String::new(),
+            confirm_game: None,
             confirm_restore: None,
             confirm_update: false,
             closing: false,
@@ -174,6 +200,8 @@ impl App {
         };
         app.reload_options();
         app.reload_runs();
+        app.note_session("play-anterior.log", false);
+        app.note_session("play.log", false);
         app.reload_log();
         app.reload_setup();
         if !app.root.join("bin").join("launch.ps1").exists() {
@@ -209,6 +237,7 @@ impl App {
         self.cache_bytes = dir_size(&self.root.join("cache"), 3);
         self.backups = manage::backups(&self.root);
         self.profiles = manage::profiles(&self.root);
+        self.others = games::others(&self.root);
     }
 
     /// The game's folder from Windows' own folder dialog, on a thread so the app keeps drawing; where it has
@@ -315,13 +344,66 @@ impl App {
     }
 
     fn reload_log(&mut self) {
-        let path = self.root.join("logs").join(self.log_name);
+        self.log = self.read_log(self.log_name);
+    }
+
+    fn sessions_file(&self) -> PathBuf {
+        self.root.join("logs").join("partidas.txt")
+    }
+
+    /// Puts the session of the log `name` in the list of the last ones. `over`: the app saw the game end; else a log
+    /// written to a moment ago may be of a game still open.
+    fn note_session(&mut self, name: &'static str, over: bool) -> Option<session::Session> {
+        let log = self.read_log(name)?;
+        let mut s = session::Session::of(&log)?;
+        let err = std::fs::metadata(self.root.join("logs").join("play.log.err")).and_then(|m| m.modified()).ok();
+        let fresh = err.and_then(|t| t.elapsed().ok()).is_some_and(|age| age < Duration::from_secs(60));
+        if s.end == session::End::Cut && name == "play.log" && !over && fresh {
+            s.end = session::End::Open;
+        }
+        self.sessions = session::note(&self.sessions_file(), s.clone());
+        s.end = self.end_of(&log);
+        // Windows knows whether the PC went off; the answer takes a second or two.
+        if s.end == session::End::Cut && self.asked.as_ref() != Some(&s.start) {
+            self.asked = Some(s.start.clone());
+            let (s, answer, ctx) = (s.clone(), self.went_off.clone(), self.ctx.clone());
+            let last = log.last.clone().unwrap_or_default();
+            std::thread::spawn(move || {
+                let off = system::went_off_after(&last);
+                *answer.lock().unwrap() = Some((s, off));
+                ctx.request_repaint();
+            });
+        }
+        Some(s)
+    }
+
+    /// How the session of `log` ended: what the list knows of it, which may be more than its log says.
+    fn end_of(&self, log: &logs::Summary) -> session::End {
+        self.sessions.iter().find(|s| Some(&s.start) == log.first.as_ref()).map_or(log.end, |s| s.end)
+    }
+
+    /// The minutes from UTC to the player's time.
+    fn utc_offset(&self) -> i64 {
+        self.found.lock().unwrap().pc.as_ref().map_or(0, |pc| pc.utc_offset)
+    }
+
+    /// The session on screen as text, on the clipboard.
+    fn copy_report(&mut self) {
+        let Some(log) = &self.log else { return };
+        let card = self.found.lock().unwrap().pc.as_ref().map(|pc| pc.gpu.clone()).unwrap_or_default();
+        let options = format!("{}, imagem {}, quadros gerados {}", self.preset().unwrap_or("Personalizado"), options::shown(&self.value("upscaler_mode")), options::shown(&self.value("frame_generation")));
+        self.ctx.copy_text(session::report(log, self.end_of(log), &card, &options));
+        self.message = Some(("Resumo copiado. É só colar no Discord. As opções são as de agora.".to_owned(), false));
+    }
+
+    fn read_log(&self, name: &str) -> Option<logs::Summary> {
+        let path = self.root.join("logs").join(name);
         // A session whose console was closed first left its lines in the .err beside it (launch.ps1 joins them at the end).
-        let rest = if self.log_name == "play.log" { "play.log.err" } else { "play-anterior.err" };
-        self.log = std::fs::read(&path).ok().map(|mut b| {
+        let rest = if name == "play.log" { "play.log.err" } else { "play-anterior.err" };
+        std::fs::read(&path).ok().map(|mut b| {
             b.extend(std::fs::read(path.with_file_name(rest)).unwrap_or_default());
             logs::parse(&String::from_utf8_lossy(&b))
-        });
+        })
     }
 
     /// Value shown for `key`: the edit, else the file's, else the default.
@@ -385,17 +467,28 @@ impl App {
         if self.running.as_ref().is_some_and(|r| r.what == GAME) {
             self.live.look();
         }
+        let answer = self.went_off.lock().unwrap().take();
+        if let Some((s, true)) = answer {
+            self.sessions = session::note(&self.sessions_file(), session::Session { end: session::End::PowerLoss, ..s });
+        }
         if let Some(r) = &mut self.running {
             if let Ok(Some(status)) = r.child.try_wait() {
                 let mins = r.since.elapsed().as_secs() / 60;
                 self.last_exit = Some(format!("{} terminou ({} min), código {}", r.what, mins, status.code().unwrap_or(-1)));
                 let was_bench = r.what == "Benchmark";
+                let was_game = r.what == GAME;
                 self.running = None;
                 self.reload_setup();
                 if was_bench {
                     self.reload_runs();
                 } else {
+                    self.log_name = "play.log";
                     self.reload_log();
+                }
+                if was_game {
+                    if let Some(s) = self.note_session("play.log", true).filter(|s| s.end.bad()) {
+                        self.message = Some((format!("{}. {}", s.end.short(), s.end.advice()), true));
+                    }
                 }
             }
         }
@@ -713,17 +806,37 @@ impl App {
         });
         // The last session, where the window has room for it.
         let Some((avg, low, _)) = self.log.as_ref().and_then(|l| l.fps_stats()) else { return };
-        let Some(log) = self.log.as_ref().filter(|_| ui.available_height() > 90.0) else { return };
+        let Some(log) = self.log.as_ref().filter(|_| ui.available_height() > 116.0) else { return };
         // It stands on the bar at the foot.
-        ui.add_space(ui.available_height() - 82.0);
+        ui.add_space(ui.available_height() - 108.0);
+        let end = self.end_of(log);
+        let when = log.first.as_ref().map(|f| session::when(f, self.utc_offset())).unwrap_or_default();
+        let (mut copy, mut more) = (false, false);
+        ui.horizontal(|ui| {
+            ended(ui, end);
+            ui.label(text(format!("{when} · {} jogados", session::lasted(log.played())), 13.5, DIM));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                more = link(ui, "Detalhes");
+                copy = link(ui, "Copiar resumo");
+            });
+        });
         let first = if self.log_name == "play.log" { "fps na última sessão" } else { "fps na sessão anterior" };
-        let all = [
-            (first, format!("{avg:.0}"), PINK),
+        let mut all = vec![(first, format!("{avg:.0}"), PINK)];
+        if let Some(shown) = log.shown() {
+            all.push(("fps na tela", format!("{shown:.0}"), TEXT));
+        }
+        all.extend([
             ("pior trecho", format!("{low:.0}"), TEXT),
             ("tempo a 30+", format!("{:.0}%", log.share_at_least(29.5) * 100.0), TEXT),
             ("travadas", log.hitches.len().to_string(), TEXT),
-        ];
+        ]);
         numbers(ui, &all);
+        if copy {
+            self.copy_report();
+        }
+        if more {
+            self.page = Page::Logs;
+        }
     }
 
     fn use_preset(&mut self, preset: &options::Preset) {
@@ -1058,6 +1171,7 @@ impl App {
                 }
             });
             divider(ui);
+            self.games_list(ui);
             section(ui, "Backups", "Feche o jogo antes de restaurar. Eles ficam na pasta backups, ao lado do Lokes.");
             ui.spacing_mut().item_spacing.y = 0.0;
             divider(ui);
@@ -1080,6 +1194,10 @@ impl App {
                 divider(ui);
             }
             match restore {
+                Some(_) if self.running.is_some() || games::open(&self.root) => {
+                    self.confirm_restore = None;
+                    self.message = Some(("Feche o jogo antes de restaurar.".to_owned(), true));
+                }
                 Some((path, true)) => {
                     self.confirm_restore = None;
                     match manage::restore(&self.root, &path) {
@@ -1095,6 +1213,73 @@ impl App {
                 None => {}
             }
         });
+    }
+
+    /// The game in play, the ones that wait, and a new one.
+    fn games_list(&mut self, ui: &mut egui::Ui) {
+        section(ui, "Seus jogos", "Comece do zero sem perder o de agora. Cada jogo guarda os saves dele, e trocar faz um backup antes.");
+        ui.spacing_mut().item_spacing.y = 0.0;
+        divider(ui);
+        let current = games::current(&self.root);
+        App::row(ui, 0.0, 120.0, &current, false, "É o que abre quando você aperta Jogar.", |ui| {
+            ui.label(ui::strong("Em uso", 14.0, GOOD));
+        });
+        let mut asked = None;
+        for (name, bytes) in &self.others {
+            divider(ui);
+            let sure = self.confirm_game == Some(Change::GoTo(name.clone()));
+            let sub = if sure { format!("\"{current}\" fica guardado. Clique em Confirmar.") } else { human_bytes(*bytes) };
+            App::row(ui, 0.0, 220.0, name, false, &sub, |ui| {
+                let clicked = if sure { main_button(ui, None, "Confirmar", Vec2::new(112.0, 36.0), true) } else { button(ui, None, "Jogar este") };
+                if clicked {
+                    asked = Some((Change::GoTo(name.clone()), sure));
+                }
+            });
+        }
+        divider(ui);
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.game_name)
+                    .hint_text(text("Nome do jogo novo", 14.0, DIM))
+                    .desired_width(240.0)
+                    .background_color(BG)
+                    .margin(Margin::symmetric(12, 9)),
+            );
+            if field.changed() {
+                self.confirm_game = None;
+            }
+            let sure = self.confirm_game == Some(Change::Begin);
+            let clicked = if sure { main_button(ui, None, "Confirmar", Vec2::new(112.0, 36.0), true) } else { button(ui, None, "Começar do zero") };
+            if clicked {
+                asked = Some((Change::Begin, sure));
+            }
+            if sure {
+                ui.label(text(format!("\"{current}\" fica guardado."), 13.5, DIM));
+            }
+        });
+        let Some((change, sure)) = asked else { return };
+        if self.running.is_some() || games::open(&self.root) {
+            self.confirm_game = None;
+            self.message = Some(("Feche o jogo antes de trocar.".to_owned(), true));
+        } else if !sure {
+            self.confirm_game = Some(change);
+        } else {
+            self.confirm_game = None;
+            let done = match &change {
+                Change::Begin => games::begin(&self.root, &self.game_name),
+                Change::GoTo(name) => games::go_to(&self.root, name),
+            };
+            self.message = Some(match done {
+                Ok(_) => {
+                    self.game_name.clear();
+                    (format!("Pronto: agora é \"{}\". \"{current}\" está guardado, e tem um backup dele.", games::current(&self.root)), false)
+                }
+                Err(e) => (format!("Não troquei: {e}"), true),
+            });
+            self.reload_setup();
+        }
     }
 
     fn page_benchmark(&mut self, ui: &mut egui::Ui) {
@@ -1225,33 +1410,56 @@ impl App {
                 if link(ui, "Recarregar") {
                     self.reload_log();
                 }
+                if self.log.is_some() && link(ui, "Copiar resumo") {
+                    self.copy_report();
+                }
             });
         });
         ui.add_space(10.0);
+        let offset = self.utc_offset();
         let Some(log) = &self.log else {
             ui.label(text(format!("Não há logs\\{} ainda: jogue uma vez.", self.log_name), 14.0, DIM));
             return;
         };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_width(ui.available_width() - 16.0);
+            let end = self.end_of(log);
+            let when = log.first.as_ref().map(|f| session::when(f, offset)).unwrap_or_default();
+            ui.horizontal(|ui| {
+                ended(ui, end);
+                ui.label(text(format!("{when} · {} jogados", session::lasted(log.played())), 13.5, DIM));
+            });
+            if !end.advice().is_empty() {
+                ui.add(egui::Label::new(text(end.advice(), 13.5, TEXT)).wrap());
+            }
+            ui.add_space(12.0);
             let mut stats: Vec<(&str, String, Color32)> = Vec::new();
             if let Some((avg, min, _)) = log.fps_stats() {
                 stats.push(("fps médio", format!("{avg:.1}"), PINK));
+                if let Some(shown) = log.shown() {
+                    stats.push(("fps na tela", format!("{shown:.0}"), TEXT));
+                }
                 stats.push(("pior trecho", format!("{min:.1}"), TEXT));
                 stats.push(("tempo a 30+ fps", format!("{:.0}%", log.share_at_least(29.5) * 100.0), TEXT));
             }
             stats.push(("travadas", log.hitches.len().to_string(), if log.hitches.len() > 10 { BAD } else { TEXT }));
+            if let Some(late) = log.late() {
+                stats.push(("atrasados", format!("{}%", session::dec(late * 100.0)), TEXT));
+            }
             if let Some((used, budget)) = log.memory {
                 stats.push(("VRAM, GB", format!("{:.1} / {:.1}", used as f64 / 1024.0, budget as f64 / 1024.0), if used > budget { BAD } else { TEXT }));
             }
             numbers(ui, &stats);
-            let when = log.first.as_ref().map(|f| format!("Sessão de {} UTC", f.replace('T', " "))).unwrap_or_default();
-            section(ui, "fps na sessão", &when);
+            section(ui, "fps na sessão", "");
             fps_chart(ui, &log.samples);
             ui.horizontal(|ui| {
                 legend(ui, PINK, "no mundo");
                 legend(ui, DIM.gamma_multiply(0.6), "menus e carregando");
             });
+            if self.sessions.len() > 1 {
+                section(ui, "Últimas partidas", "Só compare as que têm as mesmas opções e o mesmo lugar do mapa.");
+                sessions_list(ui, &self.sessions, offset);
+            }
             if let Some(line) = &log.raio_x_cpu {
                 section(ui, "Raio-X do processador", "Onde o envio de comandos gasta tempo, em ms por quadro.");
                 let stages = logs::raio_x_stages(line);
@@ -1277,6 +1485,42 @@ impl App {
             }
             ui.add_space(10.0);
         });
+    }
+}
+
+/// How a session ended, with its dot.
+fn ended(ui: &mut egui::Ui, end: session::End) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+    ui.painter().circle_filled(r.center(), 4.5, if end.bad() { BAD } else { GOOD });
+    ui.label(ui::strong(end.short(), 14.0, TEXT));
+}
+
+/// The last sessions, a line each: when, how long, the frame rates, how it ended. What has no room is left out.
+fn sessions_list(ui: &mut egui::Ui, all: &[session::Session], offset: i64) {
+    const COLUMNS: [(&str, f32); 5] = [("quando", 150.0), ("jogado", 90.0), ("fps reais", 90.0), ("na tela", 80.0), ("atrasados", 100.0)];
+    let line = |ui: &mut egui::Ui, cells: [String; 5], color: Color32| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+        let mut x = rect.left();
+        for (cell, (_, w)) in cells.into_iter().zip(COLUMNS) {
+            ui.painter().text(Pos2::new(x, rect.center().y), egui::Align2::LEFT_CENTER, cell, egui::FontId::proportional(13.5), color);
+            x += w;
+        }
+        Pos2::new(x, rect.center().y)
+    };
+    line(ui, COLUMNS.map(|(name, _)| name.to_owned()), DIM);
+    for s in all.iter().take(10) {
+        divider(ui);
+        let opt = |v: Option<String>| v.unwrap_or("—".to_owned());
+        let cells = [
+            session::when(&s.start, offset),
+            session::lasted(s.played),
+            if s.fps > 0.0 { session::dec(s.fps) } else { "—".to_owned() },
+            opt(s.shown.map(|v| format!("{v:.0}"))),
+            opt(s.late.map(|v| format!("{}%", session::dec(v * 100.0)))),
+        ];
+        let at = line(ui, cells, TEXT);
+        ui.painter().circle_filled(at + Vec2::new(5.0, 0.0), 4.0, if s.end.bad() { BAD } else { GOOD });
+        ui.painter().text(at + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, s.end.short(), egui::FontId::proportional(13.5), if s.end.bad() { TEXT } else { DIM });
     }
 }
 
