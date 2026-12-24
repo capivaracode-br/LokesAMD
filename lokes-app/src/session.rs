@@ -72,6 +72,26 @@ impl End {
     }
 }
 
+/// Why the game broke, where its place is a known one (docs/troubleshooting-and-crashes.md), and what to do.
+pub fn cause(log: &Summary) -> Option<&'static str> {
+    if log.no_memory {
+        return Some("Faltou memória virtual no Windows. Veja em Ajuda, Checar o PC.");
+    }
+    let (_, module, place) = log.crash.as_ref()?;
+    if module.starts_with("larp-image") {
+        return Some(match place.as_str() {
+            "3e42541" => "Falta um arquivo do jogo: data\\ttdb\\graphics\\ttdb_graphics.ttpf. Copie o jogo de novo para a pasta dele.",
+            "2237178" | "2237320" => "O appdata0.rpf falta, está estragado ou não está junto do game_scarlett_master.exe. Confira a pasta do jogo.",
+            "1ce6e13" | "29defb1" => "Um arquivo .rpf do jogo está estragado, mesmo que o tamanho pareça certo. Copie o jogo de novo.",
+            "247af2d" => "O jogo não aceitou a resolução. Volte Resolução para o padrão nas Opções.",
+            "2219650" => "No Series S o upscaler não pode ser Nativo. Troque para Qualidade nas Opções.",
+            "2215c35" | "23cf683" => "O jogo ficou 30 segundos parado e se fechou, em geral preparando shaders. É só abrir de novo: o que já ficou pronto não se perde.",
+            _ => return None,
+        });
+    }
+    (module == "amdxc64.dll").then_some("Quem parou foi o driver da AMD. Atualize ou reinstale o driver.")
+}
+
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -205,6 +225,12 @@ pub fn report(log: &Summary, end: End, card: &str, options: &str) -> String {
     }
     out.push(format!("Travadas: {}", log.hitches.len()));
     out.push(format!("Fim: {}", end.short()));
+    if let Some((code, module, place)) = &log.crash {
+        out.push(format!("Erro: {code} em {module}+0x{place}"));
+    }
+    if let Some(why) = cause(log) {
+        out.push(format!("Motivo provável: {why}"));
+    }
     out.join("\n")
 }
 
@@ -228,6 +254,17 @@ mod tests {
         assert_eq!(parse(&format!("{PLAYED}thread 'main' panicked at x.rs:1\n")).end, End::Broke);
         // Something broke and was got over: the player closed it.
         assert_eq!(parse(&format!("{PLAYED}thread 'x' panicked at x.rs:1\n{CLOSED}")).end, End::Normal);
+    }
+
+    #[test]
+    fn a_known_place_says_why_it_broke() {
+        let log = parse(&format!("{PLAYED}larp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x3e42541\n"));
+        assert_eq!(log.end, End::Broke);
+        assert!(cause(&log).unwrap().contains("ttdb_graphics.ttpf"));
+        assert!(report(&log, log.end, "", "").contains("Erro: 0x80000003 em larp-image-b99f876b74d4a77f.dll+0x3e42541"));
+        let other = parse(&format!("{PLAYED}larp: unhandled exception 0xc0000005 at larp-image-b99f.dll+0x1234, thread 3\n"));
+        assert_eq!((cause(&other), other.crash.unwrap().2.as_str()), (None, "1234"));
+        assert!(cause(&parse(&format!("{PLAYED}x: O arquivo de paginação é muito pequeno (os error 1455)\n"))).unwrap().contains("memória virtual"));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub const PINK: Color32 = Color32::from_rgb(0xff, 0x3d, 0x9a);
 pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xf0, 0xfb);
 pub const DIM: Color32 = Color32::from_rgb(0xa8, 0x9c, 0xbc);
 pub const GOOD: Color32 = Color32::from_rgb(0x4a, 0xde, 0x92);
+pub const WARN: Color32 = Color32::from_rgb(0xff, 0xc1, 0x5c);
 pub const BAD: Color32 = Color32::from_rgb(0xff, 0x5c, 0x6c);
 /// The scenery's own lights.
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x3d);

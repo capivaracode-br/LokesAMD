@@ -8,7 +8,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod bench;
+mod cachedir;
+mod checkup;
 mod games;
+mod keys;
 mod live;
 mod logs;
 mod manage;
@@ -37,6 +40,7 @@ enum Page {
     Benchmark,
     Logs,
     Saves,
+    Ajuda,
 }
 
 /// A program the app started: the game or the benchmark, in its own console.
@@ -91,6 +95,14 @@ struct App {
     steps: bool,
     game_dir: Option<String>,
     cache_bytes: u64,
+    /// The shaders on their way to another folder.
+    moving: Option<cachedir::Moving>,
+    /// The folder picked for them.
+    picked_cache: std::sync::Arc<std::sync::Mutex<Option<Option<PathBuf>>>>,
+    /// The check-up's answers, once they are in, and whether it was asked for.
+    checked: std::sync::Arc<std::sync::Mutex<Option<Vec<checkup::Item>>>>,
+    checking: bool,
+    keys: Vec<keys::Key>,
     /// When the message on screen came up.
     message_at: Option<(String, Instant)>,
     /// The scenery behind the window.
@@ -163,6 +175,11 @@ impl App {
             ctx: egui_ctx.clone(),
             game_dir: None,
             cache_bytes: 0,
+            moving: None,
+            picked_cache: Default::default(),
+            checked: Default::default(),
+            checking: false,
+            keys: Vec::new(),
             found: system::start({
                 let ctx = egui_ctx.clone();
                 move || ctx.request_repaint()
@@ -196,6 +213,7 @@ impl App {
             "benchmark" => Page::Benchmark,
             "logs" => Page::Logs,
             "saves" => Page::Saves,
+            "ajuda" => Page::Ajuda,
             _ => Page::Jogar,
         };
         app.reload_options();
@@ -234,7 +252,8 @@ impl App {
             .ok()
             .map(|s| s.trim().trim_start_matches('\u{feff}').to_owned())
             .filter(|s| !s.is_empty());
-        self.cache_bytes = dir_size(&self.root.join("cache"), 3);
+        self.cache_bytes = dir_size(&cachedir::folder(&self.root), 3);
+        self.keys = keys::read(&self.root);
         self.backups = manage::backups(&self.root);
         self.profiles = manage::profiles(&self.root);
         self.others = games::others(&self.root);
@@ -423,7 +442,7 @@ impl App {
     }
 
     fn launch(&mut self, what: &'static str, extra: &[&str]) {
-        if self.running.is_some() {
+        if self.running.is_some() || self.moving.is_some() {
             return;
         }
         if !self.edits.is_empty() {
@@ -487,7 +506,8 @@ impl App {
                 }
                 if was_game {
                     if let Some(s) = self.note_session("play.log", true).filter(|s| s.end.bad()) {
-                        self.message = Some((format!("{}. {}", s.end.short(), s.end.advice()), true));
+                        let why = self.log.as_ref().and_then(session::cause).unwrap_or(s.end.advice());
+                        self.message = Some((format!("{}. {why}", s.end.short()), true));
                     }
                 }
             }
@@ -514,7 +534,7 @@ impl App {
         }
         let name = ui.painter().text(Pos2::new(mark.right() + 10.0, middle), egui::Align2::LEFT_CENTER, "LOKES", black(20.0), Color32::WHITE);
         // The pages; the line under the open one slides from one to the other.
-        let pages = [(Page::Jogar, "Jogar"), (Page::Opcoes, "Opções"), (Page::Saves, "Saves"), (Page::Benchmark, "Benchmark"), (Page::Logs, "Logs")];
+        let pages = [(Page::Jogar, "Jogar"), (Page::Opcoes, "Opções"), (Page::Saves, "Saves"), (Page::Benchmark, "Benchmark"), (Page::Logs, "Logs"), (Page::Ajuda, "Ajuda")];
         let mut x = name.right() + 26.0;
         let mut under = None;
         for (page, label) in pages {
@@ -582,7 +602,7 @@ impl App {
     /// The bar at the foot, the same on every page: what is going on, and the play button.
     fn footer(&mut self, ui: &mut egui::Ui) {
         let full = ui.max_rect();
-        let busy = self.running.is_some();
+        let busy = self.running.is_some() || self.moving.is_some();
         let doing = self.running.as_ref().filter(|r| r.what == GAME).map(|_| self.live.doing);
         // The pipelines made so far, along the bar's top edge.
         if let Some(Doing::Shaders { made, of, .. }) = doing {
@@ -595,6 +615,7 @@ impl App {
                 (first, if second.is_empty() { format!("Aberto há {}", clock_of(r.since.elapsed())) } else { second })
             }
             (Some(r), None) => (format!("{} rodando", r.what), format!("Há {}", clock_of(r.since.elapsed()))),
+            _ if self.moving.is_some() => ("Movendo os shaders".to_owned(), "Espere terminar para jogar.".to_owned()),
             _ if self.game_dir.is_none() => ("Falta a pasta do jogo".to_owned(), "Escolha na página Jogar.".to_owned()),
             _ if !self.edits.is_empty() => {
                 let n = self.edits.len();
@@ -613,6 +634,7 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let label = match (busy, doing) {
             (true, Some(Doing::Playing(_))) => "Jogando",
+            (true, _) if self.moving.is_some() => "Espere",
             (true, _) => "Aberto",
             _ => "Jogar",
         };
@@ -1282,6 +1304,161 @@ impl App {
         }
     }
 
+    /// Asks for the check-up, on a thread: Windows takes a second or two to answer.
+    fn check(&mut self) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        let (root, game, ready) = (self.root.clone(), self.game_dir.clone().map(PathBuf::from), self.cache_bytes > SHADERS_READY);
+        let (answer, ctx) = (self.checked.clone(), self.ctx.clone());
+        *answer.lock().unwrap() = None;
+        std::thread::spawn(move || {
+            let cache = cachedir::folder(&root);
+            let mut letters: Vec<char> = [Some('C'), checkup::letter(&cache), game.as_deref().and_then(checkup::letter)].into_iter().flatten().collect();
+            letters.sort_unstable();
+            letters.dedup();
+            let windows = system::check(&letters);
+            *answer.lock().unwrap() = Some(checkup::look(&root, game.as_deref(), &cache, ready, &windows));
+            ctx.request_repaint();
+        });
+    }
+
+    fn page_ajuda(&mut self, ui: &mut egui::Ui) {
+        let answer = self.checked.lock().unwrap().clone();
+        if answer.is_some() {
+            self.checking = false;
+        } else {
+            self.check();
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 16.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            match &answer {
+                None => {
+                    divider(ui);
+                    App::row(ui, 0.0, 0.0, "Checando o PC…", false, "", |_| {});
+                }
+                Some(all) => {
+                    for i in all {
+                        divider(ui);
+                        let rect = App::row(ui, 24.0, 0.0, &i.name, false, &i.text, |_| {});
+                        let color = match i.how {
+                            checkup::How::Good => GOOD,
+                            checkup::How::Watch => WARN,
+                            checkup::How::Bad => BAD,
+                        };
+                        ui.painter().circle_filled(Pos2::new(rect.left() + 6.0, rect.center().y), 4.5, color);
+                    }
+                }
+            }
+            divider(ui);
+            ui.add_space(12.0);
+            if answer.is_some() && button(ui, Some(Icon::Reload), "Checar de novo") {
+                *self.checked.lock().unwrap() = None;
+            }
+            self.cache_row(ui);
+            section(ui, "O jogo pediu um botão?", "Ele mostra os do controle de Xbox. No teclado, aperte estas teclas. Para trocar: F10 no jogo, Controles.");
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for k in &self.keys {
+                divider(ui);
+                let rect = App::row(ui, 110.0, 0.0, &k.press, false, k.does, |_| {});
+                let g = ui.painter().layout_no_wrap(k.button.to_owned(), semi(14.0), TEXT);
+                let cap = Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - 15.0), Vec2::new((g.size().x + 20.0).max(34.0), 30.0));
+                ui.painter().rect_filled(cap, 8.0, RAISED_HI);
+                ui.painter().galley(cap.center() - g.size() / 2.0, g, TEXT);
+            }
+            divider(ui);
+            ui.add_space(16.0);
+        });
+    }
+
+    /// Where the shaders are, and their move to another drive.
+    fn cache_row(&mut self, ui: &mut egui::Ui) {
+        section(ui, "Pasta dos shaders", "O disco está cheio? Passe eles para outro. Nada é refeito.");
+        ui.spacing_mut().item_spacing.y = 0.0;
+        divider(ui);
+        let state = self.moving.as_ref().map(|m| m.lock().unwrap().clone());
+        let here = cachedir::folder(&self.root).display().to_string();
+        let sub = match &state {
+            Some(cachedir::Move::Copying { done, of }) if *of > 0 => format!("Copiando: {} de {}. Não feche o Lokes.", human_bytes(*done), human_bytes(*of)),
+            Some(_) => "Movendo…".to_owned(),
+            None => human_bytes(self.cache_bytes),
+        };
+        let (mut change, mut back) = (false, false);
+        let away = cachedir::chosen(&self.root).is_some();
+        let rect = App::row(ui, 0.0, 290.0, &here, false, &sub, |ui| {
+            if state.is_none() {
+                change = button(ui, None, "Mudar de disco");
+                back = away && link(ui, "Voltar ao padrão");
+            }
+        });
+        if let Some(cachedir::Move::Copying { done, of }) = state {
+            let bar = Rect::from_min_size(Pos2::new(rect.left(), rect.bottom() - 3.0), Vec2::new(rect.width(), 3.0));
+            progress(ui.painter(), bar, done as f32 / of.max(1) as f32);
+        }
+        divider(ui);
+        if (change || back) && (self.running.is_some() || games::open(&self.root)) {
+            self.message = Some(("Feche o jogo antes de mover os shaders.".to_owned(), true));
+        } else if back {
+            self.move_cache(None);
+        } else if change {
+            #[cfg(windows)]
+            {
+                let picked = self.picked_cache.clone();
+                let ctx = self.ctx.clone();
+                std::thread::spawn(move || {
+                    let dir = rfd::FileDialog::new().set_title("Onde guardar os shaders (o Lokes cria a pasta Lokes-cache aí)").pick_folder();
+                    *picked.lock().unwrap() = Some(dir);
+                    ctx.request_repaint();
+                });
+            }
+            // (No dialog on the Linux this is tested on: LOKES_PICK stands for it.)
+            #[cfg(not(windows))]
+            {
+                *self.picked_cache.lock().unwrap() = Some(std::env::var_os("LOKES_PICK").map(PathBuf::from));
+            }
+        }
+    }
+
+    fn move_cache(&mut self, to: Option<PathBuf>) {
+        if self.moving.is_some() || self.running.is_some() || games::open(&self.root) {
+            return;
+        }
+        let state: cachedir::Moving = std::sync::Arc::new(std::sync::Mutex::new(cachedir::Move::Copying { done: 0, of: 0 }));
+        self.moving = Some(state.clone());
+        let (root, ctx) = (self.root.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let end = match cachedir::go_to(&root, to.as_deref(), &state) {
+                Ok(()) => cachedir::Move::Done,
+                Err(e) => cachedir::Move::Failed(e.to_string()),
+            };
+            *state.lock().unwrap() = end;
+            ctx.request_repaint();
+        });
+    }
+
+    /// The folder picked for the shaders, and the end of their move.
+    fn poll_cache(&mut self) {
+        let picked = self.picked_cache.lock().unwrap().take().flatten();
+        if let Some(dir) = picked {
+            self.move_cache(Some(dir));
+        }
+        let Some(state) = self.moving.as_ref().map(|m| m.lock().unwrap().clone()) else { return };
+        self.message = match state {
+            cachedir::Move::Copying { .. } => {
+                self.ctx.request_repaint_after(Duration::from_millis(300));
+                return;
+            }
+            cachedir::Move::Done => Some((format!("Pronto: os shaders estão em {}.", cachedir::folder(&self.root).display()), false)),
+            cachedir::Move::Failed(e) => Some((format!("Não movi os shaders: {e}. Eles continuam onde estavam."), true)),
+        };
+        self.moving = None;
+        self.reload_setup();
+        // The drives have changed.
+        *self.checked.lock().unwrap() = None;
+    }
+
     fn page_benchmark(&mut self, ui: &mut egui::Ui) {
         let ok = self.root.join("virage").join("record.py").exists();
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1429,8 +1606,9 @@ impl App {
                 ended(ui, end);
                 ui.label(text(format!("{when} · {} jogados", session::lasted(log.played())), 13.5, DIM));
             });
-            if !end.advice().is_empty() {
-                ui.add(egui::Label::new(text(end.advice(), 13.5, TEXT)).wrap());
+            let why = session::cause(log).filter(|_| end.bad()).unwrap_or(end.advice());
+            if !why.is_empty() {
+                ui.add(egui::Label::new(text(why, 13.5, TEXT)).wrap());
             }
             ui.add_space(12.0);
             let mut stats: Vec<(&str, String, Color32)> = Vec::new();
@@ -1708,6 +1886,7 @@ impl App {
         }
         self.poll();
         self.poll_picked();
+        self.poll_cache();
         if self.running.is_some() {
             // Once a second, for the clock: the game has the card to itself.
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -1755,6 +1934,7 @@ impl App {
                     Page::Opcoes => ("Opções", "Tudo do options.ini, sem abrir o arquivo."),
                     Page::Benchmark => ("Benchmark", "A mesma rota do VIrage toda vez, pra comparar versões e configurações."),
                     Page::Logs => ("Logs", "Como foi a última sessão: fps, travadas e VRAM."),
+                    Page::Ajuda => ("Ajuda", "O PC, as teclas e onde ficam os shaders."),
                     Page::Saves => ("Saves", "Faça um backup antes de testar algo novo, e volte num clique."),
                 };
                 App::title(ui, title, sub);
@@ -1777,6 +1957,7 @@ impl App {
                     }
                     Page::Logs => self.page_logs(ui),
                     Page::Saves => self.page_saves(ui),
+                    Page::Ajuda => self.page_ajuda(ui),
                 });
             });
         });

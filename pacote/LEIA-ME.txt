@@ -47,6 +47,8 @@ Lokes.exe          (1.1) tambem faz backup dos saves (aba Saves, pasta backups\)
                    Em Saves > Seus jogos da para comecar do zero sem perder o save de agora, e trocar
                    entre eles (os outros ficam em data\jogos\). A aba Logs diz como cada partida foi e
                    como terminou, e Copiar resumo deixa tudo pronto para colar.
+                   Ajuda checa o PC (arquivos do jogo, discos, memoria virtual), diz a tecla de cada
+                   botao que o jogo mostra e passa os shaders para outro disco (cache-dir.txt).
 benchmark.cmd      a rota do VIrage (github.com/VIrage-bench/VIrage, GPL-3), igual toda vez: coloque o
                    codigo do VIrage em virage\ e instale o uv (winget install --id astral-sh.uv -e).
                    O Lokes.exe roda e compara os testes na aba Benchmark.

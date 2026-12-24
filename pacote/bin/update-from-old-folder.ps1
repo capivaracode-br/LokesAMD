@@ -167,6 +167,13 @@ if (Test-Path -LiteralPath $gd) {
     Write-Host "  game-dir.txt copied: $((Get-Content -LiteralPath $gd -TotalCount 1).Trim())"
 }
 
+# cache-dir.txt: the shaders are on another drive, and this folder uses them there.
+$cd = Join-Path $old 'cache-dir.txt'
+if ((Test-Path -LiteralPath $cd) -and -not (Test-Path -LiteralPath (Join-Path $here 'cache-dir.txt'))) {
+    Copy-Item -LiteralPath $cd -Destination (Join-Path $here 'cache-dir.txt')
+    Write-Host '  cache-dir.txt copied (the shader cache stays where it is)'
+}
+
 # controls.ini, only when this folder has none.
 $c = Join-Path $old 'controls.ini'
 if ((Test-Path -LiteralPath $c) -and -not (Test-Path -LiteralPath (Join-Path $here 'controls.ini'))) {

@@ -121,6 +121,11 @@ pub fn went_off_after(utc: &str) -> bool {
     time && powershell(&power_script(utc)).is_some_and(|out| out.trim() == "id|41")
 }
 
+/// What Windows says for the check-up (checkup.rs).
+pub fn check(letters: &[char]) -> crate::checkup::Windows {
+    powershell(&crate::checkup::script(letters)).map(|t| crate::checkup::parse(&t)).unwrap_or_default()
+}
+
 /// A tag's numbers: "v1.2.10" → [1, 2, 10].
 fn numbers(tag: &str) -> Vec<u64> {
     tag.trim().trim_start_matches(['v', 'V']).split(['.', '-']).map_while(|p| p.parse().ok()).collect()

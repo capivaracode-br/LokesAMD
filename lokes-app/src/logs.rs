@@ -28,6 +28,10 @@ pub struct Summary {
     /// The last line's time, UTC.
     pub last: Option<String>,
     pub end: End,
+    /// Where the game broke: the code, the module and the place in it.
+    pub crash: Option<(String, String, String)>,
+    /// Windows had no more memory to give.
+    pub no_memory: bool,
     /// Frame generation's lines in the world: (pictures a second, late ones, all of them).
     shown: Vec<(f64, f64, f64)>,
 }
@@ -118,6 +122,10 @@ pub fn parse(text: &str) -> Summary {
                 s.shown.push(shown);
             }
         }
+        if s.crash.is_none() {
+            s.crash = crash_line(&line);
+        }
+        s.no_memory |= line.contains("os error 1455") || line.contains("LLVM ERROR: out of memory");
         closed |= line.contains("suspending (window closed)") || line.contains("title: ending (");
         removed |= line.contains("host GPU device removed") || line.contains("host GPU failure");
         broke |= line.contains("panicked at") || line.contains("larp: panic on thread") || line.contains("unhandled exception");
@@ -143,6 +151,14 @@ pub fn parse(text: &str) -> Summary {
         _ => End::Cut,
     };
     s
+}
+
+/// "unhandled exception 0x80000003 at larp-image-b99f.dll+0x3e42541": the code, the module and the place.
+fn crash_line(line: &str) -> Option<(String, String, String)> {
+    let mut words = line.split("unhandled exception ").nth(1)?.split_whitespace();
+    let code = words.next().filter(|c| c.starts_with("0x"))?;
+    let (module, place) = words.nth(1)?.trim_end_matches([',', ';', ':']).rsplit_once("+0x")?;
+    Some((code.to_lowercase(), module.to_lowercase(), place.to_lowercase()))
 }
 
 /// Frame generation's line: the pictures a second, the late ones and all of them.

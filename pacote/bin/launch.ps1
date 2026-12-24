@@ -15,7 +15,8 @@ $here = Split-Path -Parent $bin
 
 $gameFile = Join-Path $here 'game-dir.txt'
 if (-not (Test-Path $gameFile)) { throw 'no game-dir.txt: run configure.cmd first' }
-$gameDir = (Get-Content $gameFile -TotalCount 1).Trim()
+# (UTF8: o Lokes.exe grava sem BOM, e sem isto uma pasta com acento nao seria achada.)
+$gameDir = (Get-Content $gameFile -TotalCount 1 -Encoding UTF8).Trim()
 $title = Join-Path $gameDir 'game_scarlett_master.exe'
 if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd again" }
 if (-not $Exe) { $Exe = if (Test-Path (Join-Path $bin 'Lokes.exe')) { 'Lokes.exe' } else { 'larp.exe' } }
@@ -138,6 +139,16 @@ if ($opt['kept_mips_mb'] -eq 'auto') {
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
+# cache-dir.txt: os shaders noutro disco (Lokes.exe, Ajuda > Pasta dos shaders).
+$cacheFile = Join-Path $here 'cache-dir.txt'
+if (Test-Path $cacheFile) {
+    $cacheDir = "$(Get-Content $cacheFile -TotalCount 1 -Encoding UTF8)".Trim()
+    if ($cacheDir) {
+        # Sem o disco, comecar do zero noutro lugar levaria uma hora: melhor parar e dizer.
+        if (-not (Test-Path -LiteralPath $cacheDir)) { throw "a pasta dos shaders nao esta la: $cacheDir (o disco esta ligado?)" }
+        $env:LARP_CACHE_DIR = $cacheDir
+    }
+}
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 $env:LARP_FRAME_RATE = $opt['frame_rate']
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
