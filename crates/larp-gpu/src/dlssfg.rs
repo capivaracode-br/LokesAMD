@@ -1262,6 +1262,8 @@ struct Pictures {
     /// The generation ran on a compute queue ([`crate::computeq`]), which left them in its states: the next
     /// list that shows one takes them back to rest.
     working: AtomicBool,
+    /// [`Presenting::shown_fence`]'s value behind the last list on the present queue that showed one.
+    shown: AtomicU64,
 }
 
 impl Pictures {
@@ -1323,6 +1325,17 @@ impl Drop for NgxFeature {
     }
 }
 
+/// Lokes: the pictures of one of the title's frames that are shown at steps of their own ([`crate::spread`]).
+struct Batch {
+    pictures: Arc<Pictures>,
+    /// Our fence's value behind their generation.
+    value: u64,
+    steps: crate::spread::Steps,
+}
+
+/// The most sets of pictures at once: one made, the others shown or waiting. (Two as a rule: made as they are needed.)
+const SETS: usize = 4;
+
 /// One of our pictures to show.
 #[derive(Clone, Copy, PartialEq)]
 enum Shown {
@@ -1375,6 +1388,11 @@ struct Presenting {
     sent: u64,
     lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
+    /// Lokes ([`crate::spread`]): the frames whose pictures are still to show, the oldest first; the sets of pictures
+    /// they take turns in; and when the next frame's may begin.
+    batches: VecDeque<Batch>,
+    sets: Vec<Arc<Pictures>>,
+    free: Option<Instant>,
     feature: Option<Arc<Feature>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
@@ -1445,6 +1463,9 @@ impl Presenting {
             sent: 0,
             lists: Vec::new(),
             pictures: None,
+            batches: VecDeque::new(),
+            sets: Vec::new(),
+            free: None,
             feature: None,
             refused: None,
             retiring: Vec::new(),
@@ -1609,12 +1630,13 @@ impl Presenting {
     }
 
     /// Lokes: records with `record` a list that shows a picture and runs it on the present queue
-    /// (`crate::presentq::run`), once our lists sent to the graphics queue so far (the generation, the
+    /// (`crate::presentq::run`), once our lists up to `made` on the graphics queue (the generation, the
     /// copies of the title's picture and planes) have run, not behind the title's work sent since.
     /// Its own lists and fence; no card times (they are summed by the graphics queue's clock).
     fn run_shown(
         &mut self,
         host: &Host,
+        made: u64,
         record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
     ) -> bool {
         // SAFETY: our fence.
@@ -1645,7 +1667,7 @@ impl Presenting {
                 }
             }
         };
-        let (made_by, made) = (&self.fence, self.sent);
+        let made_by = &self.fence;
         let own = &mut self.shown_lists[index];
         // SAFETY: the list's last run has finished; `record` records into an open list; it is closed before
         // it runs.
@@ -1675,6 +1697,16 @@ impl Presenting {
     /// list of ours, with the planes over it, then presented.
     fn show(&mut self, host: &Host, shown: Shown) {
         let Some(pictures) = self.pictures.clone() else { return };
+        self.show_of(host, &pictures, self.sent, shown);
+        // The first generated picture is counted when the card has made it
+        // (`ShownMeter::anchored`), where the pacer waits for that.
+        if !(shown == Shown::Generated(0) && pace_from_made()) {
+            self.meter.shown(shown, 0, Instant::now());
+        }
+    }
+
+    /// One of `pictures`, made once our fence reaches `made`.
+    fn show_of(&mut self, host: &Host, pictures: &Arc<Pictures>, made: u64, shown: Shown) {
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => &pictures.generated[i],
@@ -1732,7 +1764,7 @@ impl Presenting {
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
         };
-        let ran = if on_present { self.run_shown(host, record) } else { self.run(host, CARD_SHOWN, record) };
+        let ran = if on_present { self.run_shown(host, made, record) } else { self.run(host, CARD_SHOWN, record) };
         if working {
             if !ran {
                 pictures.working.store(true, Relaxed);
@@ -1749,12 +1781,10 @@ impl Presenting {
             }
         }
         if ran {
-            self.present();
-            // The first generated picture is counted when the card has made it
-            // (`ShownMeter::anchored`), where the pacer waits for that.
-            if !(shown == Shown::Generated(0) && pace_from_made()) {
-                self.meter.shown(shown, 0, Instant::now());
+            if on_present {
+                pictures.shown.store(self.shown_sent, Relaxed);
             }
+            self.present();
         }
     }
 
@@ -1770,6 +1800,10 @@ impl Presenting {
     /// pictures are let go and the title's own picture is shown now.
     fn catch_up(&mut self, host: &Host) {
         self.anchor = None;
+        while !self.batches.is_empty() {
+            self.end_oldest(host);
+        }
+        self.free = None;
         let waiting = std::mem::take(&mut self.waiting);
         for (_, shown) in waiting {
             match shown {
@@ -1782,6 +1816,54 @@ impl Presenting {
                 }
             }
         }
+    }
+
+    /// Lokes: of the oldest frame in [`Self::batches`], the title's own picture is shown now and the rest left out.
+    fn end_oldest(&mut self, host: &Host) {
+        let Some(b) = self.batches.pop_front() else { return };
+        LATE.fetch_add(1, Relaxed);
+        self.show_of(host, &b.pictures, b.value, Shown::Kept);
+        self.meter.shown(Shown::Kept, 0, Instant::now());
+        self.free = None;
+    }
+
+    /// Lokes: shows the picture that is due of the frames in [`Self::batches`], if one is; how long until it is worth
+    /// looking again.
+    fn spread(&mut self, host: &Host) -> Duration {
+        const SOON: Duration = Duration::from_micros(500);
+        // SAFETY: our fence.
+        let finished = unsafe { self.fence.GetCompletedValue() };
+        let now = Instant::now();
+        for b in &mut self.batches {
+            // (A quarter of a second: a card that hangs or is gone shows what there is.)
+            if b.steps.made.is_none() && (finished >= b.value || now.duration_since(b.steps.since) > Duration::from_millis(250)) {
+                b.steps.made = Some(now);
+                self.meter.made(now.duration_since(b.steps.since));
+            }
+        }
+        let (free, interval) = (self.free, self.interval);
+        let Some(b) = self.batches.front_mut() else { return SOON };
+        if b.steps.made.is_none() {
+            return SOON;
+        }
+        let mut out = if b.steps.begun() { 0 } else { b.steps.begin(free, now, interval) };
+        let taken = b.steps.take(now);
+        let (pictures, value, over, due) = (b.pictures.clone(), b.value, b.steps.over(), b.steps.due());
+        if over {
+            self.batches.pop_front();
+            self.free = due;
+        }
+        if let Some((_, late)) = taken {
+            out += late;
+        }
+        DROPPED.fetch_add(u64::from(out), Relaxed);
+        self.meter.skipped += u64::from(out);
+        if let Some((k, _)) = taken {
+            let shown = if over { Shown::Kept } else { Shown::Generated(k as usize) };
+            self.show_of(host, &pictures, value, shown);
+            self.meter.shown(shown, 0, Instant::now());
+        }
+        due.map_or(SOON, |d| d.saturating_duration_since(Instant::now())).max(Duration::from_micros(50))
     }
 
     /// Waits until every list of ours has run (bounded: a removed device
@@ -1806,7 +1888,20 @@ impl Presenting {
         if let Some(p) =
             self.pictures.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
         {
-            return Some(p.clone());
+            // (With the steps of `crate::spread`, the set whose pictures were all shown longest ago.)
+            let waits = |p: &Arc<Pictures>| self.batches.iter().any(|b| Arc::ptr_eq(&b.pictures, p));
+            if !waits(p) && self.sets.is_empty() {
+                return Some(p.clone());
+            }
+            let fits = |p: &&Arc<Pictures>| p.made_for == key && p.generated.len() == count && p.over_for == over_for;
+            let sets = self.sets.iter().filter(fits).count();
+            let rested = self.sets.iter().filter(fits).filter(|p| !waits(p)).min_by_key(|p| p.shown.load(Relaxed)).cloned();
+            if let Some(p) = rested.or_else(|| (sets >= SETS).then(|| p.clone())) {
+                // Written again on the graphics queue: behind the last list that showed one of them.
+                self.rested = self.rested.max(p.shown.load(Relaxed));
+                self.pictures = Some(p.clone());
+                return Some(p);
+            }
         }
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -1832,7 +1927,18 @@ impl Presenting {
                 Some((texture(&desc, OVER_REST)?, plane.1))
             })
             .collect::<Option<Vec<_>>>()?;
-        let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for, working: AtomicBool::new(false) });
+        let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for, working: AtomicBool::new(false), shown: AtomicU64::new(0) });
+        // Sets of another size or count, until every list that shows them has run.
+        let (keep, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sets)
+            .into_iter()
+            .partition(|p| p.made_for == key && p.generated.len() == count && p.over_for == made.over_for);
+        self.sets = keep;
+        for old in old {
+            self.shown_retiring.push((self.shown_sent, Box::new(old)));
+        }
+        if spread_on() {
+            self.sets.push(made.clone());
+        }
         if let Some(old) = self.pictures.replace(made.clone()) {
             self.retire(Box::new(old));
         }
@@ -2402,7 +2508,14 @@ pub(crate) fn present(
     // (A frame that steps aside below records no list of ours.)
     p.land();
     // What still waits is shown in the window as it was when it was made.
-    p.catch_up(host);
+    let spread = generator == Generator::Mvfg && crate::presentq::on() && crate::computeq::on(host) && spread_on();
+    let same = p.window == (window, format) && p.pictures.as_ref().is_none_or(|q| q.made_for == (size[0], size[1], format.0));
+    if !spread || !same {
+        p.catch_up(host);
+    }
+    while p.batches.len() >= SETS - 1 {
+        p.end_oldest(host);
+    }
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let now = Instant::now();
@@ -2417,6 +2530,8 @@ pub(crate) fn present(
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        // (The caller shows this frame now: those before it first.)
+        p.catch_up(host);
         p.anew = true;
         p.earlier = None;
         false
@@ -2712,6 +2827,7 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
+        p.catch_up(host);
         p.show(host, Shown::Kept);
         return true;
     }
@@ -2720,6 +2836,13 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    if spread {
+        p.anchor = None;
+        p.batches.push_back(Batch { pictures: pictures.clone(), value: p.sent, steps: crate::spread::Steps::new(now, each) });
+        drop(presenting);
+        WAITING.notify_one();
+        return true;
+    }
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
     p.show(host, Shown::Generated(0));
@@ -2742,6 +2865,9 @@ pub(crate) fn before_resize() {
     let Some(p) = presenting.as_mut() else { return };
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
     p.waiting.clear();
+    DROPPED.fetch_add(p.batches.len() as u64, Relaxed);
+    p.batches.clear();
+    p.free = None;
     p.anchor = None;
     p.anew = true;
     p.earlier = None;
@@ -2754,6 +2880,17 @@ pub(crate) fn before_resize() {
 fn pace_from_made() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Whether MVFG's pictures are shown at the steps of [`crate::spread`] (`LARP_FG_SPREAD`, on for AMD cards).
+fn spread_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let amd = crate::host::host().is_some_and(|h| h.is_amd());
+        let on = crate::spread::wanted(std::env::var("LARP_FG_SPREAD").ok().as_deref(), amd);
+        tracing::info!(on, "MVFG frame generation: each frame's pictures at even steps from when they are made (LARP_FG_SPREAD)");
+        on
+    })
 }
 
 /// Clamps a measured title frame step before smoothing into `Presenting::interval`.
@@ -2820,6 +2957,11 @@ impl ShownMeter {
             self.capped += 1;
         }
         self.shown(Shown::Generated(0), 0, since + took);
+    }
+
+    /// A frame's pictures seen made `took` after the title's present ([`crate::spread`]).
+    fn made(&mut self, took: Duration) {
+        self.made_after.push(took.as_micros().min(u128::from(u32::MAX)) as u32);
     }
 
     /// One picture shown at `now`, after `skipped` that were late and left out.
@@ -2949,6 +3091,14 @@ fn pacer() {
     loop {
         if let Some(p) = presenting.as_mut() {
             p.land();
+        }
+        // The frames of `crate::spread`.
+        if let Some(p) = presenting.as_mut()
+            && !p.batches.is_empty()
+        {
+            let until = p.spread(host).min(Duration::from_millis(1));
+            presenting = WAITING.wait_timeout(presenting, until).unwrap_or_else(|e| e.into_inner()).0;
+            continue;
         }
         // The first generated picture not yet made: once the card has made
         // it, the pictures that wait move by the time that took, so that

@@ -31,7 +31,7 @@ $opt = @{
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
     upscaler_mode = 'auto'; frame_generation = 'auto'; frame_generator = 'auto'; texture_detail = 'auto'
-    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'; anisotropia = 'jogo'
+    coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; ritmo = 'on'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'; anisotropia = 'jogo'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
 if (Test-Path $ini) {
@@ -65,6 +65,7 @@ Check 'alias_reuse' 'off|on' 'off or on'
 Check 'stream_loan' 'off|on' 'off or on'
 Check 'audio_thread' 'off|on' 'off or on'
 Check 'nitidez' 'off|on|debug|0?\.\d+|1' 'off, on, debug or a strength from 0.1 to 1'
+Check 'ritmo' 'off|on' 'off or on'
 Check 'nitidez_vetores' 'normal|invertido' 'normal or invertido'
 Check 'vrs' 'off|on|forte' 'off, on or forte'
 Check 'turbo' 'off|on|\d{2}' 'off, on or a frame rate (15 to 99)'
@@ -181,6 +182,8 @@ switch ($opt['nitidez']) {
     'debug' { $env:LARP_NITIDEZ = 'on'; $env:LARP_NITIDEZ_DEBUG = '1' }
     default { $env:LARP_NITIDEZ = $opt['nitidez'] }
 }
+# ritmo: os quadros do MVFG espalhados por igual a partir de quando ficam prontos (crate::spread).
+if ($opt['ritmo'] -eq 'off') { $env:LARP_FG_SPREAD = '0' }
 if ($opt['nitidez_vetores'] -eq 'invertido') { $env:LARP_MVFG_OFF = 'mvflip' }
 # Tecnologias do Lokes: VRS (sombreamento variavel), resolucao dinamica, Raio-X (tempo de cada etapa na placa).
 if ($opt['vrs'] -ne 'off') { $env:LARP_VRS = $opt['vrs'] }

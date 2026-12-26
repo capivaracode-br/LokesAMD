@@ -106,6 +106,7 @@ pub mod overlay;
 pub mod lokes;
 mod presentq;
 mod computeq;
+mod spread;
 mod turbo;
 mod output_mode;
 pub mod pipeline;

@@ -60,6 +60,7 @@ pub const GROUPS: &[Group] = &[
         title: "Lokes",
         specs: &[
             Spec { key: "nitidez", label: "Nitidez (anti-ghosting)", help: "Nosso anti-ghosting na geração de quadros do FSR. Ligado é o normal.", kind: Kind::Choice(&["off", "on", "0.5", "0.7", "0.9", "debug"]), default: "on" },
+            Spec { key: "ritmo", label: "Ritmo dos quadros gerados", help: "Ligado espalha os quadros de 3x a 6x por igual: mais fluido, com um pouco mais de atraso no controle.", kind: Kind::Choice(ON_OFF), default: "on" },
             Spec { key: "nitidez_vetores", label: "Vetores da Nitidez", help: "Troque para Invertido só se o ghosting piorar com a Nitidez ligada.", kind: Kind::Choice(&["normal", "invertido"]), default: "normal" },
             Spec { key: "vrs", label: "VRS (sombreamento variável)", help: "Pinta 2x2 pixels de uma vez onde a imagem é lisa ou se move rápido. Forte ganha mais e perde um pouco de nitidez.", kind: Kind::Choice(&["off", "on", "forte"]), default: "off" },
             Spec { key: "turbo", label: "Modo Turbo", help: "Segura o FPS real escolhido: liga o VRS (Ligado, depois Forte) quando cai e volta quando sobra. Também no F10.", kind: Kind::Choice(&["off", "25", "30", "40", "60"]), default: "off" },
@@ -281,7 +282,7 @@ mod tests {
     fn every_key_is_one_launch_ps1_knows() {
         let known = "frame_rate stream_budget wave_lanes kept_mips_mb resolution antilag2 fsr_fg_version audio_gain \
                      audio_convolve upscaler_mode frame_generation frame_generator texture_detail coherent_views alias_reuse stream_loan \
-                     audio_thread nitidez nitidez_vetores vrs turbo resolucao_dinamica raio_x chuva frame_generation_min \
+                     audio_thread nitidez ritmo nitidez_vetores vrs turbo resolucao_dinamica raio_x chuva frame_generation_min \
                      perfil_grafico anisotropia trainer gpu_debug dstorage_workers dstorage_staging_mb pipeline_workers async_compute \
                      diagnostico log_memoria";
         for g in GROUPS {
