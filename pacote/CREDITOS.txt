@@ -62,3 +62,6 @@ VIrage (VIrage Team, https://github.com/VIrage-bench/VIrage, GPL-3.0-or-later)
 egui / eframe (Emil Ernerfeldt e contribuidores, MIT ou Apache-2.0): a interface do Lokes.exe.
 rfd (PolyMeilex e contribuidores, MIT): a janela de escolher a pasta do jogo no Lokes.exe.
 winresource (MIT): o icone do Lokes.exe.
+Kanit (The Kanit Project Authors, github.com/cadsondemak/kanit, SIL Open Font License 1.1): a letra dos
+  titulos do Lokes.exe, so com as letras latinas (a licenca esta em lokes-app/assets/Kanit-OFL.txt).
+miniz_oxide (Frommi e contribuidores, MIT, Zlib ou Apache-2.0): o zip da pagina Ajuda.

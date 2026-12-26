@@ -34,6 +34,7 @@ $opt = @{
     coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; ritmo = 'on'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'; anisotropia = 'jogo'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
+$padrao = $opt.Clone()
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -43,6 +44,10 @@ if (Test-Path $ini) {
         $opt[$k] = $v
     }
 }
+
+# O que esta partida pediu, sem o que ja e padrao: vai para o lado do log dela (logs\play.opcoes), e o Lokes.exe
+# guarda com o fps que deu.
+$pedido = @("serie=$(if ($SeriesS) { 'S' } else { 'X' })") + @($opt.Keys | Sort-Object | Where-Object { $opt[$_] -ne $padrao[$_] } | ForEach-Object { "$_=$($opt[$_])" })
 
 function Check($key, $pattern, $what) {
     if ($opt[$key] -notmatch "^($pattern)$") { throw "${ini}: $key is $what, not $($opt[$key])" }
@@ -287,6 +292,10 @@ if (Test-Path $log) {
     Remove-Item -LiteralPath (Join-Path $logs 'play-anterior.err') -Force -ErrorAction SilentlyContinue
 }
 if (Test-Path "$log.err") { Move-Item -LiteralPath "$log.err" (Join-Path $logs 'play-anterior.err') -Force }
+$notas = Join-Path $logs 'play.opcoes'
+if (Test-Path $notas) { Move-Item -LiteralPath $notas (Join-Path $logs 'play-anterior.opcoes') -Force }
+else { Remove-Item -LiteralPath (Join-Path $logs 'play-anterior.opcoes') -Force -ErrorAction SilentlyContinue }
+[IO.File]::WriteAllLines($notas, [string[]]$pedido)
 Set-Location $here
 $args_ = @('run', "`"$title`"", '--execute')
 if ($SeriesS) { $args_ += @('--console', 'series-s') }

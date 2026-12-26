@@ -8,8 +8,7 @@ correcoes do Clancy so para ela (RTX 50, HDR10 no DLSS FG, cache de shaders), ma
 
 1. Lokes.exe       o launcher. O passo 1 do Jogar pede a pasta do jogo (a que tem
                    game_scarlett_master.exe); o configure.cmd faz o mesmo sem o app.
-2. Jogar           Series S ou X; nas Opcoes, "Recomendado pro teu PC" le a placa e a VRAM e
-                   sugere o resto. O Lokes avisa quando sai versao nova no GitHub.
+2. Jogar           Series S ou X; o Lokes le a placa e a VRAM e diz qual modo e o "pro teu PC".
    Sem o app:      series-s.cmd (melhor em placa de 8 GB) ou series-x.cmd.
 
 A primeira partida traduz todos os shaders: de 20 a 60 minutos, uma vez so. Nao feche no meio.
@@ -42,16 +41,22 @@ Tecnologias do Lokes (ligadas por padrao, salvo onde diz):
                      e, em placas AMD, ao mesmo tempo que o proximo quadro do jogo (LARP_MVFG_ASYNC=0
                      desliga)
 
-Lokes.exe          (1.1) tambem faz backup dos saves (aba Saves, pasta backups\), guarda perfis de
-                   opcoes (Opcoes > Perfis) e atualiza com um clique quando sai versao nova.
-                   Em Saves > Seus jogos da para comecar do zero sem perder o save de agora, e trocar
-                   entre eles (os outros ficam em data\jogos\). A aba Logs diz como cada partida foi e
-                   como terminou, e Copiar resumo deixa tudo pronto para colar.
-                   Ajuda checa o PC (arquivos do jogo, discos, memoria virtual), diz a tecla de cada
-                   botao que o jogo mostra e passa os shaders para outro disco (cache-dir.txt).
+Lokes.exe          (1.1) as paginas:
+  Jogar              os modos, com o fps que cada um deu nas tuas partidas. A baia atras segue a hora do
+                     PC; arraste a barra das horas para ver outra. Ela para com o jogo aberto.
+  Opcoes             tudo do options.ini, com busca, e ao lado o que cada opcao faz. Em Modos da para
+                     guardar as tuas num perfil; em Launcher ficam os ajustes do proprio launcher.
+  Partidas           o fps de cada partida do comeco ao fim, como ela terminou, e duas lado a lado.
+                     Copiar resumo deixa tudo pronto para colar.
+  Saves              um backup sozinho antes de cada partida (pasta backups\, ficam os cinco ultimos de
+                     cada jogo), e mais de um jogo: comece outro sem perder o de agora (data\jogos\).
+  Benchmark          roda e compara os testes do benchmark.cmd.
+  Ajuda              checa o PC (arquivos do jogo, discos, memoria virtual), diz a tecla de cada botao
+                     que o jogo mostra, passa os shaders para outro disco (cache-dir.txt) e monta um
+                     zip com os logs para pedir ajuda, sem o nome do teu usuario do Windows.
+                   Quando sai versao nova, ele atualiza com um clique. O que ele lembra fica no launcher.ini.
 benchmark.cmd      a rota do VIrage (github.com/VIrage-bench/VIrage, GPL-3), igual toda vez: coloque o
                    codigo do VIrage em virage\ e instale o uv (winget install --id astral-sh.uv -e).
-                   O Lokes.exe roda e compara os testes na aba Benchmark.
 
 update-from-old-folder.cmd   numa pasta nova: traz de uma pasta larp antiga os saves (data\),
                    o cache, o game-dir.txt, o controls.ini e o options.ini (se ainda servir).
@@ -64,4 +69,4 @@ o Limite (Shaders, VRAM, GPU ou CPU) e o uso do processador. F10 menu: FSR, gera
 Anti-Lag 2 e, do Lokes, VRS, Nitidez e Modo Turbo mudando na hora e "Gravar 60 s de fps" (logs\lokes-fps-*.csv).
 F7 primeira pessoa.
 O que a partida grava fica aqui: cache\ (shaders traduzidos), data\ (saves e ajustes), logs\play.log.
-Para relatar um problema: abra uma issue no GitHub com o logs\play.log.
+Para relatar um problema: abra uma issue no GitHub com o zip que o Lokes.exe monta em Ajuda.
