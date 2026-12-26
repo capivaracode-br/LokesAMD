@@ -17,8 +17,10 @@ path = "src/main.rs"
 # Without accesskit (on by default): its tree panics, and takes the app with it, when a page changes while a
 # recorder or a screen reader looks at the window on Windows. The cost: screen readers do not see the page.
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-# The scenery, a JPEG (eframe brings the crate already, for its icon).
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# The bay's pictures (eframe brings the crate already, for its icon).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The zip to send for help (here already, for the PNGs).
+miniz_oxide = "0.8"
 serde_json = "1.0"
 
 # The native folder picker (Windows' own dialog).

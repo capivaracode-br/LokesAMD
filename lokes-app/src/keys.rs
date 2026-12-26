@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// A button: as the game names it, what it does on foot in the game's Default layout, the names controls.ini
-/// gives it (each group's first one found counts), what the mouse does too, and how it is used.
+/// gives it (each group's first one found counts), and what the mouse does too.
 type Button = (&'static str, &'static str, &'static [&'static [&'static str]], &'static str);
 
 const BUTTONS: &[Button] = &[
-    ("X", "Bater. Nas lutas, aperte várias vezes seguidas", &[&["x", "jump"], &["melee"]], ""),
+    ("X", "Bater. Nas lutas, várias vezes seguidas", &[&["x", "jump"], &["melee"]], ""),
     ("A", "Pular, escalar e confirmar", &[&["a", "sprint"], &["confirm"]], ""),
     ("B", "Agachar e voltar", &[&["b", "reload"], &["cancel"]], ""),
     ("Y", "Interagir, entrar e sair do carro", &[&["y", "enter_vehicle"]], ""),
@@ -20,8 +20,8 @@ const BUTTONS: &[Button] = &[
     ("LS", "Correr (apertar o analógico esquerdo)", &[&["ls", "crouch"]], ""),
     ("RS", "Olhar para trás (apertar o analógico direito)", &[&["rs", "look_behind"]], ""),
     ("LS + RS", "Foco, a habilidade especial", &[&["focus"]], ""),
-    ("L", "Mexer o analógico esquerdo nos quebra-cabeças", &[&["left_stick_drag"]], "segure e mexa o mouse"),
-    ("R", "Mexer o analógico direito nos quebra-cabeças", &[&["right_stick_drag"], &["rightstickmouse", "right_stick_mouse"]], "segure e mexa o mouse"),
+    ("L", "Segure e mexa o mouse: analógico esquerdo", &[&["left_stick_drag"]], ""),
+    ("R", "Segure e mexa o mouse: analógico direito", &[&["right_stick_drag"], &["rightstickmouse", "right_stick_mouse"]], ""),
     ("Cima", "Celular (direcional para cima)", &[&["dpadup", "dpad_up"]], ""),
     ("View", "Mapa", &[&["view", "back", "select"]], ""),
     ("Menu", "Pausar", &[&["menu", "start"], &["pause"]], ""),
@@ -111,9 +111,7 @@ fn keys(ini: Option<&str>) -> Vec<Key> {
                 }
             }
             let mut press = press.join(" ou ");
-            if mouse.starts_with("segure") {
-                press = if press.is_empty() { "sem tecla".to_owned() } else { format!("{press}: {mouse}") };
-            } else if !mouse.is_empty() {
+            if !mouse.is_empty() {
                 press = if press.is_empty() { mouse.to_owned() } else { format!("{mouse} ou {press}") };
             } else if press.is_empty() {
                 press = "sem tecla".to_owned();
@@ -143,8 +141,8 @@ fn name(key: &str) -> String {
         "MOUSE1" => "botão esquerdo do mouse",
         "MOUSE2" => "botão direito do mouse",
         "MOUSE3" => "clique da rodinha",
-        "MOUSE4" => "botão lateral do mouse (voltar)",
-        "MOUSE5" => "botão lateral do mouse (avançar)",
+        "MOUSE4" => "lateral de trás do mouse",
+        "MOUSE5" => "lateral da frente do mouse",
         _ => return up,
     }
     .to_owned()
@@ -162,20 +160,20 @@ mod tests {
     fn the_layout_it_starts_with() {
         assert_eq!(press(None, "X"), "B");
         assert_eq!(press(None, "A"), "Espaço ou Enter");
-        assert_eq!(press(None, "R"), "R ou botão lateral do mouse (avançar) ou Alt: segure e mexa o mouse");
+        assert_eq!(press(None, "R"), "R ou lateral da frente do mouse ou Alt");
         assert_eq!(press(None, "RT"), "botão esquerdo do mouse ou X");
     }
 
     #[test]
     fn the_modern_layout() {
         let ini = Some("# F10\nprofile = modern\nkeyboard_driving = 1\n");
-        assert_eq!(["X", "A", "B", "LS", "LS + RS", "R", "L"].map(|b| press(ini, b)), ["Espaço", "Shift ou Enter", "R ou Backspace", "Ctrl", "Caps Lock", "Alt: segure e mexa o mouse", "sem tecla"]);
+        assert_eq!(["X", "A", "B", "LS", "LS + RS", "R", "L"].map(|b| press(ini, b)), ["Espaço", "Shift ou Enter", "R ou Backspace", "Ctrl", "Caps Lock", "Alt", "sem tecla"]);
     }
 
     #[test]
     fn a_file_of_the_players() {
         let ini = "profile = custom\n; jump = Z\njump = J, MOUSE4 ; soco\ncover = none\n";
-        assert_eq!(press(Some(ini), "X"), "J ou botão lateral do mouse (voltar)");
+        assert_eq!(press(Some(ini), "X"), "J ou lateral de trás do mouse");
         assert_eq!(press(Some(ini), "RB"), "sem tecla");
         // What it leaves out is the other layout's.
         assert_eq!(press(Some(ini), "B"), "R ou Backspace");

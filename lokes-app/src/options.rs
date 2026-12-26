@@ -77,7 +77,7 @@ pub const GROUPS: &[Group] = &[
             Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 6x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
             Spec { key: "perfil_grafico", label: "Perfil gráfico", help: "Leve: o recomendado abaixo de 10 GB. Console: sombras, reflexos e névoa como no Xbox.", kind: Kind::Choice(&["auto", "leve", "console", "menu"]), default: "auto" },
-            Spec { key: "anisotropia", label: "Filtro anisotrópico", help: "Asfalto e chão nítidos ao longe. O jogo usa 4x. A primeira partida depois de ligar demora uns 20 minutos, uma vez só. Só AMD.", kind: Kind::Choice(&["jogo", "8", "16"]), default: "jogo" },
+            Spec { key: "anisotropia", label: "Filtro anisotrópico", help: "Asfalto e chão nítidos ao longe. O jogo usa 4x. Só AMD.", kind: Kind::Choice(&["jogo", "8", "16"]), default: "jogo" },
             Spec { key: "texture_detail", label: "Detalhe de textura", help: "1 e 2 descem níveis de textura para caber na VRAM.", kind: Kind::Choice(&["auto", "menu", "full", "1", "2"]), default: "auto" },
             Spec { key: "resolution", label: "Resolução", help: "A resolução em que o jogo desenha a tela.", kind: Kind::Choice(&["default", "720p", "936p", "1080p", "1440p", "4k"]), default: "default" },
             Spec { key: "frame_rate", label: "Limite de fps", help: "O limite do jogo.", kind: Kind::Choice(&["30", "40", "60"]), default: "60" },
@@ -110,18 +110,72 @@ pub const GROUPS: &[Group] = &[
         title: "Áudio e extras",
         specs: &[
             Spec { key: "audio_thread", label: "Thread de áudio", help: "Decodificação de áudio numa thread própria.", kind: Kind::Choice(ON_OFF), default: "on" },
-            Spec { key: "audio_convolve", label: "Reverb (convolução)", help: "", kind: Kind::Choice(ON_OFF), default: "on" },
+            Spec { key: "audio_convolve", label: "Reverb (convolução)", help: "O eco das TVs, rádios e telefonemas do mundo.", kind: Kind::Choice(ON_OFF), default: "on" },
             Spec { key: "audio_gain", label: "Ganho de áudio", help: "default ou de 0 a 4 (ex.: 0.7).", kind: Kind::Text, default: "default" },
-            Spec { key: "trainer", label: "Trainer", help: "", kind: Kind::Choice(ON_OFF), default: "on" },
-            Spec { key: "diagnostico", label: "Diagnóstico", help: "", kind: Kind::Choice(ON_OFF), default: "off" },
+            Spec { key: "trainer", label: "Trainer", help: "Só para quem usa o Z-ROX com controle.", kind: Kind::Choice(ON_OFF), default: "on" },
+            Spec { key: "diagnostico", label: "Diagnóstico", help: "Mede a placa e anota as paradas longas.", kind: Kind::Choice(ON_OFF), default: "off" },
             Spec { key: "gpu_debug", label: "Debug da GPU", help: "Só para investigar crash: deixa o jogo bem mais lento.", kind: Kind::Choice(ON_OFF), default: "off" },
         ],
     },
 ];
 
+/// What an option does, for who wants to know more than its line says.
+pub fn more(key: &str) -> &'static str {
+    match key {
+        "nitidez" => "Os quadros gerados deixam um rastro atrás do que se mexe. A Nitidez segura cada ponto deles nas cores que os dois quadros reais mostram ali. Debug pinta de vermelho o que ela corrigiu.",
+        "ritmo" => "A placa termina os quadros gerados em tempos diferentes. Ligado, cada um espera a vez dele e todos aparecem no mesmo intervalo. Desligado, o controle responde um pouco antes, mas a imagem pode andar aos soquinhos.",
+        "nitidez_vetores" => "É um teste, para quem vê o rastro aumentar com a Nitidez ligada.",
+        "vrs" => "Onde a imagem é lisa, como céu e parede, ou passa rápido, a placa pinta quatro pontos de uma vez. Cabelo, folhas e grades ficam sempre inteiros. Precisa de RX 6000 ou mais nova.",
+        "turbo" => "Quando o fps real fica abaixo do número, ele liga o VRS: primeiro o normal, depois o forte. Quando sobra, volta. Menus e carregamentos não contam.",
+        "resolucao_dinamica" => "Quando sobram placa e VRAM, a resolução interna sobe um degrau, e volta quando aperta. Nunca fica abaixo da que você escolheu. Cada troca dá uma pausinha.",
+        "chuva" => "Nesta versão do jogo os pingos quase não aparecem. Ligado, a chuva volta a cair no mundo aberto. Missões e cenas ficam com o clima delas.",
+        "raio_x" => "Serve para descobrir o que pesa no teu PC. O resultado aparece em Partidas, nos detalhes técnicos.",
+        "upscaler_mode" => "A placa desenha a cena menor e o FSR completa a imagem até o tamanho da tela. Quanto menor o quadro de dentro, mais fps e menos detalhe.",
+        "frame_generation" => "Entre dois quadros reais a placa inventa outros. A imagem fica fluida, mas o controle continua no ritmo dos reais: abaixo de uns 30 fps reais, a resposta piora.",
+        "frame_generator" => "O FSR põe um quadro entre dois reais. O MVFG põe até cinco e roda em qualquer placa.",
+        "frame_generation_min" => "Com pouco fps os quadros gerados borram e o chão perto da câmera treme. Abaixo deste número o gerador se desliga sozinho, e volta 6 fps acima.",
+        "perfil_grafico" => "Leve põe no mínimo os reflexos e as sombras com ray tracing, e no médio a névoa e as texturas de pessoas e carros. Console usa os valores do Xbox: a imagem mais fiel, e a mais pesada.",
+        "anisotropia" => "Deixa nítido o chão visto de lado, ao longe. Age só no cenário: rua, calçada, chão e parede.",
+        "texture_detail" => "Cada nível abaixo tira uns três quartos da memória das texturas de perto. É o que mais ajuda quando a VRAM estoura.",
+        "resolution" => "O tamanho final da imagem. Numa placa de 8 GB com monitor 1080p, use 1080p.",
+        "frame_rate" => "Vale por cima do limite do menu do jogo.",
+        "antilag2" => "Encurta o caminho entre o controle e a tela. Ele se desliga sozinho com a geração de quadros.",
+        "fsr_fg_version" => "Padrão usa a mais nova que a placa aceita.",
+        "stream_budget" => "Quanto da placa o jogo pode encher com texturas e modelos. Alto demais em 8 GB, passa do limite e o fps cai. Baixo demais, a tela de carregamento pode não terminar.",
+        "kept_mips_mb" => "Texturas já lidas que ficam guardadas na placa. Sem teto, elas enchem as de 8 a 12 GB. Baixo demais, são lidas de novo quando você volta a um lugar.",
+        "stream_loan" => "Enquanto o jogo espera uma cena carregar, ele usa a VRAM livre além do orçamento, e depois devolve. Evita travar carregando em placas de 8 GB.",
+        "alias_reuse" => "Quando você muda o upscaler ou os gráficos no F10, a memória do quadro antigo é reaproveitada em vez de ficar presa na placa.",
+        "dstorage_workers" => "Quantas threads abrem o que vem do disco. Auto usa uma por núcleo do processador, para não brigar com o jogo.",
+        "dstorage_staging_mb" => "Quanto é lido do disco de cada vez. Mais ajuda em SSD NVMe. Em SSD SATA, deixe no padrão.",
+        "async_compute" => "6 dá seis threads para gravar os comandos da placa, bom em processador de 6 núcleos. Ligado usa as cinco do próprio jogo. Volte para Desligado se der tela preta ou travamento.",
+        "pipeline_workers" => "Com mais threads os shaders ficam prontos antes, e o PC fica mais pesado enquanto isso. Padrão usa até 8 em placa AMD: com mais, o driver já travou em alguns PCs.",
+        "wave_lanes" => "Quantos pontos a placa trata de uma vez. Só mexa para testar.",
+        "coherent_views" => "Desligado, os shaders ficam prontos muitas vezes mais rápido em placa AMD. Ligue se a boca dos personagens aparecer deformada.",
+        "audio_thread" => "Quatro threads só para o som, contra o áudio cortando em cenas cheias.",
+        "audio_convolve" => "O eco das TVs, rádios e telefonemas do mundo. Desligado, eles ficam em silêncio: serve quando o som deles estala.",
+        "audio_gain" => "O volume das TVs, rádios e telefonemas do mundo. Abaixe para 0.7 se eles estalarem.",
+        "trainer" => "Faz o controle mexer no menu do trainer Z-ROX sem mexer no jogo junto. Sem o trainer, não muda nada.",
+        "diagnostico" => "Mede a placa e anota no log as paradas de mais de um segundo.",
+        "gpu_debug" => "Anota no log o que a placa fazia quando o driver caiu.",
+        "log_memoria" => "A cada 30 segundos anota no log o que ocupa a memória da placa.",
+        _ => "",
+    }
+}
+
+/// The shaders a change of this option makes again, and how long that takes.
+pub fn redoes(key: &str) -> Option<&'static str> {
+    match key {
+        "wave_lanes" | "coherent_views" => Some("Mudar refaz todos os shaders: de 20 a 60 minutos na próxima vez."),
+        "anisotropia" => Some("A primeira partida depois de mudar demora uns 20 minutos."),
+        _ => None,
+    }
+}
+
 /// The presets at the top of the Opções page: the options each one sets.
 pub struct Preset {
     pub name: &'static str,
+    /// What it does, in a few words.
+    pub short: &'static str,
     pub help: &'static str,
     pub values: &'static [(&'static str, &'static str)],
 }
@@ -129,16 +183,19 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Desempenho",
+        short: "Mais fps: FSR Desempenho e VRS forte",
         help: "FSR desempenho, VRS forte, perfil leve: o máximo de fps numa placa de 8 GB.",
         values: &[("upscaler_mode", "performance"), ("vrs", "forte"), ("perfil_grafico", "leve"), ("texture_detail", "auto")],
     },
     Preset {
         name: "Equilibrado",
+        short: "O meio-termo: FSR Equilibrado e VRS",
         help: "FSR equilibrado, VRS ligado, perfil leve: o recomendado do Lokes.",
         values: &[("upscaler_mode", "balanced"), ("vrs", "on"), ("perfil_grafico", "leve"), ("texture_detail", "auto")],
     },
     Preset {
         name: "Qualidade",
+        short: "Mais fiel ao Xbox: FSR Qualidade, sem VRS",
         help: "FSR qualidade, sem VRS, gráficos como no Xbox: a imagem mais fiel, menos fps.",
         values: &[("upscaler_mode", "quality"), ("vrs", "off"), ("perfil_grafico", "console"), ("texture_detail", "auto")],
     },
@@ -288,6 +345,7 @@ mod tests {
         for g in GROUPS {
             for s in g.specs {
                 assert!(known.split_whitespace().any(|k| k == s.key), "{}", s.key);
+                assert!(!more(s.key).is_empty() && !s.help.is_empty(), "{}", s.key);
             }
         }
     }

@@ -89,7 +89,7 @@ fn change(root: &Path, name: &str, new: bool) -> Result<Option<PathBuf>> {
         return Err(Error::new(ErrorKind::AlreadyExists, format!("a pasta data\\jogos\\{} já existe", current(root))));
     }
     let here: Vec<&str> = SAVED.into_iter().filter(|p| data.join(p).is_dir()).collect();
-    let kept = if here.is_empty() { None } else { Some(backup(root, &format!(" antes de trocar - {}", current(root)))?) };
+    let kept = if here.is_empty() { None } else { Some(backup(root, "antes de trocar")?) };
     if let Some(kept) = &kept {
         if !here.iter().all(|p| holds(&kept.join(p), &data.join(p)).unwrap_or(false)) {
             return Err(Error::other("o backup saiu incompleto; não mexi em nada"));

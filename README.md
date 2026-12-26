@@ -30,7 +30,7 @@ Our goal is simple: make it run as smoothly as possible on the hardware real pla
 | **Present queue** (1.1) | With frame generation, generated pictures are shown from a high-priority queue of their own instead of waiting behind the title's next frame | on with frame generation (`LARP_PRESENT_QUEUE=0`) |
 | **Frame generation up to 6x** (1.1) | 2x through AMD's FSR; 3x to 6x through MVFG, larp's own generator that runs on any card | `frame_generation = 4x`, `frame_generator = auto` |
 | **Lokes panel and F10** (1.1) | F9: a full size with the Lokes section, a Limit row (Shaders, VRAM, GPU or CPU) and CPU use. F10: VRS, Nitidez and Modo Turbo change while playing; "Record 60 s of fps" writes `logs\lokes-fps-*.csv` | F9 / F10 |
-| **Launcher** (1.1) | Play on every page, with the shaders' progress and time left and then the real frame rate; a search over every option; recommended settings for your PC, save backups and restore, several games side by side (start over without losing yours), how each session went and ended (closed, driver reset, PC powered off) with a summary to paste and the known crash places explained, a check-up of the PC and of the game's files, the key for each button the game shows, the shader cache on another drive, option profiles, update in one click | `Lokes.exe` |
+| **Launcher** (1.1) | A bay drawn on the card in real time, lit by your PC's own hour; the modes with the frame rate each one gave on your PC; every option explained, the main ones with a drawing; each session's frame rate from start to end, two of them side by side, and how it ended (closed, driver reset, PC powered off); a save backup before each session and several games side by side; a check-up of the PC and of the game's files, the key for each button the game shows, the shader cache on another drive, a zip ready to send when asking for help, update in one click | `Lokes.exe` |
 | Tuned defaults | Stream budget by VRAM size, low-RAM mode on 16 GB PCs, recording thread priority, fat LTO + x86-64-v3 build | automatic |
 
 ## Requirements
@@ -55,9 +55,23 @@ The first start after a translator change rebuilds every shader once (about 20-6
 
 ## The Lokes app
 
-`lokes-app/` is a small launcher (Rust + egui, dark Vice City theme): play as Series S or X, change every
-`options.ini` option with menus, run the VIrage benchmark and compare two runs pass by pass, and read the
-last session's log (fps chart, hitches, VRAM, the Raio-X CPU stages).
+`lokes-app/` is the launcher (Rust + egui).
+
+![Play, at sunset](docs/shots/1-jogar.jpg)
+
+- **Jogar**: the modes, with the frame rate each one gave in your own sessions, and the play button. While the shaders are made the night goes by outside, and the sun comes up when they are done.
+- **Opções**: all of `options.ini`, with a search; beside each option, what it does, drawn for the main ones (`src/sketch.rs`).
+- **Partidas**: the last sessions, their frame rate from start to end, the hitches, how each ended and why; two of them on one chart, with the options that changed between them.
+- **Saves**: backups (one by itself before each session), and more than one game at a time.
+- **Benchmark**: the VIrage route, and two runs pass by pass.
+- **Ajuda**: the PC's check-up, the keyboard's keys for the pad's buttons, the folders, and a zip of the logs without your Windows user name.
+
+The bay is drawn by the shaders in `lokes-app/cena/` from pictures of our own (`lokes-app/arte/baia.py`). It follows the PC's clock, its clouds change every day and its moon is as old as the real one. It stands still while the game runs, while another window is in front, and on every page but the first; where OpenGL 3.1 is missing a still picture takes its place.
+
+| | |
+|---|---|
+| ![Night](docs/shots/2-noite.jpg) | ![The shaders being made](docs/shots/3-shaders.jpg) |
+| ![Options](docs/shots/4-opcoes.jpg) | ![Sessions](docs/shots/5-partidas.jpg) |
 
 ```powershell
 cd lokes-app

@@ -61,20 +61,20 @@ pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
     Ok(bytes)
 }
 
-/// `YYYY-MM-DD HH-MM-SS` of now, in local time where Windows says it (else UTC), for folder names.
+/// `YYYY-MM-DD HH-MM-SS` of now, in the PC's time, for folder names.
 pub fn stamp_now() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
-    let secs = secs + local_offset();
+    let secs = crate::system::local_seconds();
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     let (y, m, d) = civil(days);
     format!("{y:04}-{m:02}-{d:02} {:02}-{:02}-{:02}", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
-/// The local time's offset from UTC in seconds (Brazil's -3 h is -10800), from the `TZ`-free source the
-/// app has: none, so UTC, unless `LOKES_UTC_OFFSET` says it (the launcher sets nothing; the names stay
-/// sortable either way).
-fn local_offset() -> i64 {
-    std::env::var("LOKES_UTC_OFFSET").ok().and_then(|v| v.trim().parse::<i64>().ok()).map_or(0, |h| h * 3600)
+/// The days from 1970-01-01 to a date.
+pub fn days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    y.div_euclid(400) * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
 /// The civil date of days since 1970-01-01.
@@ -113,13 +113,19 @@ pub fn backups(root: &Path) -> Vec<Entry> {
     list
 }
 
-/// Backs up the saves into `backups\<stamp><note>`; its folder.
-pub fn backup(root: &Path, note: &str) -> std::io::Result<PathBuf> {
+/// Backs up the saves into `backups\<stamp><what> - <game>`; its folder. `what` it is for: nothing, or a word or two.
+pub fn backup(root: &Path, what: &str) -> std::io::Result<PathBuf> {
     let data = title_data(root);
-    // One of its own, even with two in a second: a backup never goes into another.
-    let name = format!("{}{note}", stamp_now());
-    let all = root.join("backups");
-    let to = (1..).map(|n| all.join(if n == 1 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap_or_else(|| all.join(&name));
+    let space = if what.is_empty() { "" } else { " " };
+    let (all, game) = (root.join("backups"), crate::games::current(root));
+    // One of its own: a second one in the same second waits for the next, so that none goes into another.
+    let to = loop {
+        let to = all.join(format!("{}{space}{what} - {game}", stamp_now()));
+        if !to.exists() {
+            break to;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
     let mut any = false;
     for part in SAVED {
         let from = data.join(part);
@@ -134,9 +140,92 @@ pub fn backup(root: &Path, note: &str) -> std::io::Result<PathBuf> {
     Ok(to)
 }
 
-/// Puts a backup's saves back, after backing up the ones there now (" antes de restaurar").
+/// What the backups made before each session are for, and how many of them each game keeps.
+const AUTO: &str = "automático";
+const KEPT: usize = 5;
+
+/// Whether two folders hold the same files, byte for byte.
+fn same(a: &Path, b: &Path) -> bool {
+    let names = |d: &Path| -> std::io::Result<Vec<(std::ffi::OsString, bool)>> {
+        let mut all = Vec::new();
+        for e in std::fs::read_dir(d)? {
+            let e = e?;
+            all.push((e.file_name(), e.file_type()?.is_dir()));
+        }
+        all.sort();
+        Ok(all)
+    };
+    let (Ok(of_a), Ok(of_b)) = (names(a), names(b)) else { return false };
+    of_a == of_b
+        && of_a.iter().all(|(n, dir)| {
+            let (a, b) = (a.join(n), b.join(n));
+            if *dir {
+                return same(&a, &b);
+            }
+            let long = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+            long(&a) == long(&b) && matches!((std::fs::read(&a), std::fs::read(&b)), (Ok(x), Ok(y)) if x == y)
+        })
+}
+
+/// The saves copied before a game, where they are not as in the newest such copy; the oldest ones past [`KEPT`] go.
+pub fn auto_backup(root: &Path) -> std::io::Result<Option<PathBuf>> {
+    let data = title_data(root);
+    // (Saves are a few MB. Far more than that is something else, and would keep the player waiting.)
+    if !data.join("saves").is_dir() || SAVED.iter().map(|p| size_of(&data.join(p))).sum::<u64>() > 500 << 20 {
+        return Ok(None);
+    }
+    let game = crate::games::current(root);
+    let auto = || backups(root).into_iter().filter(|b| Named::of(&b.name).is_some_and(|n| n.what == AUTO && n.game.as_ref() == Some(&game)));
+    let last = auto().next();
+    if last.is_some_and(|b| SAVED.iter().all(|p| !data.join(p).is_dir() || same(&data.join(p), &b.path.join(p)))) {
+        return Ok(None);
+    }
+    let made = backup(root, AUTO)?;
+    for old in auto().skip(KEPT) {
+        std::fs::remove_dir_all(&old.path)?;
+    }
+    Ok(Some(made))
+}
+
+/// What a backup's folder is named by.
+#[derive(Debug, PartialEq)]
+pub struct Named {
+    /// Its day (days since 1970), and the hour and minute.
+    pub day: i64,
+    pub time: (i64, i64),
+    pub what: String,
+    /// The game its saves are of (the older ones do not say).
+    pub game: Option<String>,
+}
+
+impl Named {
+    pub fn of(name: &str) -> Option<Named> {
+        let n = |r: std::ops::Range<usize>| name.get(r)?.parse::<i64>().ok();
+        let (day, time) = (days(n(0..4)?, n(5..7)?, n(8..10)?), (n(11..13)?, n(14..16)?));
+        // (Seconds too, but in the oldest.)
+        let rest = name.get(16..).unwrap_or("");
+        let rest = rest.strip_prefix('-').filter(|r| r.as_bytes().first().is_some_and(u8::is_ascii_digit)).and_then(|r| r.get(2..)).unwrap_or(rest);
+        let (what, game) = rest.split_once(" - ").map_or((rest, None), |(w, g)| (w, Some(g.trim().to_owned())));
+        Some(Named { day, time, what: what.trim().to_owned(), game })
+    }
+
+    /// "Hoje às 18:05".
+    pub fn when(&self, today: i64) -> String {
+        let day = match today - self.day {
+            0 => "Hoje".to_owned(),
+            1 => "Ontem".to_owned(),
+            _ => {
+                let (_, m, d) = civil(self.day);
+                format!("{d:02}/{m:02}")
+            }
+        };
+        format!("{day} às {:02}:{:02}", self.time.0, self.time.1)
+    }
+}
+
+/// Puts a backup's saves back, after backing up the ones there now ("antes de restaurar").
 pub fn restore(root: &Path, backup_dir: &Path) -> std::io::Result<PathBuf> {
-    let kept = backup(root, " antes de restaurar").ok();
+    let kept = backup(root, "antes de restaurar").ok();
     let data = title_data(root);
     for part in SAVED {
         let from = backup_dir.join(part);
@@ -270,6 +359,49 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_before_each_session_and_five_of_them() {
+        let root = temp("auto");
+        assert_eq!(auto_backup(&root).unwrap(), None);
+        let slot = title_data(&root).join("saves").join("slot");
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        // One made by hand, and another game's, stay whatever comes after.
+        std::fs::write(&slot, "0").unwrap();
+        let own = backup(&root, "").unwrap();
+        let others = root.join("backups").join("2026-01-01 10-00-00 automático - Outro");
+        std::fs::create_dir_all(others.join("saves")).unwrap();
+        let mut made = Vec::new();
+        for i in 1..=8 {
+            std::fs::write(&slot, i.to_string()).unwrap();
+            // (Names go by the second: each older than the next.)
+            let to = auto_backup(&root).unwrap().unwrap();
+            let named = root.join("backups").join(format!("2026-12-0{i} 10-00-00 automático - Principal"));
+            std::fs::rename(&to, &named).unwrap();
+            made.push(named);
+            assert_eq!(auto_backup(&root).unwrap(), None, "the same saves are not copied twice");
+        }
+        assert!(own.is_dir() && others.is_dir());
+        let left: Vec<bool> = made.iter().map(|p| p.is_dir()).collect();
+        assert_eq!(left.iter().filter(|l| **l).count(), KEPT, "{left:?}");
+        assert_eq!(std::fs::read_to_string(made[7].join("saves").join("slot")).unwrap(), "8");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_backups_name_says_when_what_for_and_of_which_game() {
+        let today = days(2026, 12, 26);
+        let said = |n: &str| Named::of(n).map(|n| (n.when(today), n.what, n.game.unwrap_or_default()));
+        let is = |when: &str, what: &str, game: &str| Some((when.to_owned(), what.to_owned(), game.to_owned()));
+        assert_eq!(said("2026-12-26 18-05-09 automático - Do zero"), is("Hoje às 18:05", "automático", "Do zero"));
+        assert_eq!(said("2026-12-25 09-00-00 - Principal"), is("Ontem às 09:00", "", "Principal"));
+        assert_eq!(said("2026-12-25 09-00-00 antes de trocar - A - B 2"), is("Ontem às 09:00", "antes de trocar", "A - B 2"));
+        // The older ones.
+        assert_eq!(said("2026-12-20 09-00-00 antes de restaurar"), is("20/12 às 09:00", "antes de restaurar", ""));
+        assert_eq!(said("2026-12-20 09-00-00"), is("20/12 às 09:00", "", ""));
+        assert_eq!(said("2026-12-22 21.10"), is("22/12 às 21:10", "", ""));
+        assert_eq!(said("minha pasta"), None);
+    }
+
+    #[test]
     fn no_saves_no_backup() {
         let root = temp("empty");
         assert!(backup(&root, "").is_err());
@@ -300,5 +432,9 @@ mod tests {
             assert!(s.contains(kept), "{kept}");
         }
         assert_eq!(civil(20_807), (2026, 12, 20));
+        for n in [-1, 0, 10_957, 20_807, 20_819] {
+            let (y, m, d) = civil(n);
+            assert_eq!(days(y, i64::from(m), i64::from(d)), n);
+        }
     }
 }

@@ -78,11 +78,12 @@ pub fn list(bench: &Path) -> Vec<Run> {
     runs
 }
 
-/// A run's start in words: `20261218T205918Z-a725705c` as `18/12 20:59 UTC`.
-pub fn when(name: &str) -> String {
+/// A run's start in words, on the player's clock: `20261218T205918Z-a725705c` as `18/12 às 17:59`.
+pub fn when(name: &str, offset: i64, today: i64) -> String {
     let b = name.as_bytes();
-    if b.len() >= 15 && b[8] == b'T' {
-        format!("{}/{} {}:{} UTC", &name[6..8], &name[4..6], &name[9..11], &name[11..13])
+    if b.len() >= 15 && b[8] == b'T' && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit) {
+        let n = |at: usize| &name[at..at + 2];
+        crate::session::when(&format!("{}-{}-{}T{}:{}:{}", &name[..4], n(4), n(6), n(9), n(11), n(13)), offset, today)
     } else {
         name.to_owned()
     }
@@ -115,6 +116,7 @@ mod tests {
         assert_eq!(run.failure.as_deref(), Some("scenario_error: camera_not_on_route"));
         assert_eq!(run.passes[0].fps, Some(22.3));
         assert_eq!(run.passes[1].fps, None);
-        assert_eq!(when(&run.name), "18/12 20:59 UTC");
+        assert_eq!(when(&run.name, -180, crate::manage::days(2026, 12, 26)), "18/12 às 17:59");
+        assert_eq!(when("minha pasta de teste", -180, 0), "minha pasta de teste");
     }
 }

@@ -32,6 +32,8 @@ pub struct Summary {
     pub crash: Option<(String, String, String)>,
     /// Windows had no more memory to give.
     pub no_memory: bool,
+    /// The points the card drew and the points the upscaler made of them: `1280x720`, `1920x1080`.
+    pub drawn: Option<(String, String)>,
     /// Frame generation's lines in the world: (pictures a second, late ones, all of them).
     shown: Vec<(f64, f64, f64)>,
 }
@@ -125,6 +127,10 @@ pub fn parse(text: &str) -> Summary {
         if s.crash.is_none() {
             s.crash = crash_line(&line);
         }
+        if let Some(rest) = line.split("max_render=").nth(1) {
+            let word = |t: &str| t.split_whitespace().next().filter(|w| w.split('x').count() == 2 && w.bytes().all(|b| b.is_ascii_digit() || b == b'x')).map(str::to_owned);
+            s.drawn = word(rest).zip(rest.split("max_upscale=").nth(1).and_then(word));
+        }
         s.no_memory |= line.contains("os error 1455") || line.contains("LLVM ERROR: out of memory");
         closed |= line.contains("suspending (window closed)") || line.contains("title: ending (");
         removed |= line.contains("host GPU device removed") || line.contains("host GPU failure");
@@ -206,6 +212,43 @@ impl Summary {
         (!v.is_empty()).then(|| (v.iter().sum::<f64>() / v.len() as f64, v.iter().copied().fold(f64::MAX, f64::min), v.len()))
     }
 
+    /// The frame rate along the time in the world: its seconds, menus and loading left out, and the frames a second then.
+    pub fn world_line(&self) -> Vec<(f64, f64)> {
+        let mut at = 0.0;
+        let mut last: Option<f64> = None;
+        self.world()
+            .map(|w| {
+                at += last.map_or(0.0, |l| (w.t - l).clamp(0.0, 30.0));
+                last = Some(w.t);
+                (at, w.fps)
+            })
+            .collect()
+    }
+
+    /// The hitches in the world: its second then, and how long each took, ms.
+    pub fn world_hitches(&self) -> Vec<(f64, f64)> {
+        let world: Vec<f64> = self.world().map(|w| w.t).collect();
+        let line = self.world_line();
+        let of = |&(t, ms): &(f64, f64)| {
+            let i = world.partition_point(|w| *w < t);
+            // (A line a few seconds after the last one: nothing loaded between them.)
+            (i > 0 && i < world.len() && world[i] - world[i - 1] < 30.0).then(|| (line[i - 1].0 + t - world[i - 1], ms))
+        };
+        self.hitches.iter().filter_map(of).collect()
+    }
+
+    /// The frame rate in the world from its start to its end, in at most `n` points.
+    pub fn line(&self, n: usize) -> Vec<f32> {
+        let v: Vec<f64> = self.world().map(|s| s.fps).collect();
+        let n = n.min(v.len());
+        (0..n)
+            .map(|i| {
+                let part = &v[i * v.len() / n..(i + 1) * v.len() / n];
+                (part.iter().sum::<f64>() / part.len() as f64) as f32
+            })
+            .collect()
+    }
+
     /// The share of world lines at or above `fps`.
     pub fn share_at_least(&self, fps: f64) -> f64 {
         let (n, k) = self.world().fold((0, 0), |(n, k), s| (n + 1, k + usize::from(s.fps >= fps)));
@@ -231,6 +274,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_session_is_drawn_in_so_many_points() {
+        let samples = (0..100).map(|i| Sample { t: f64::from(i) * 5.0, fps: if i < 50 { 20.0 } else { 30.0 }, draws: if i % 10 == 9 { 1 } else { 4000 }, busy: None }).collect();
+        let s = Summary { samples, ..Summary::default() };
+        let line = s.line(8);
+        assert_eq!((line.len(), line[0], line[7]), (8, 20.0, 30.0));
+        assert_eq!(s.line(4000).len(), 90);
+    }
+
+    #[test]
+    fn the_time_in_the_world_leaves_the_menus_out() {
+        // Ten seconds, a menu of a hundred, five more; a hitch in each.
+        let sample = |t: f64, fps: f64, draws: u32| Sample { t, fps, draws, busy: None };
+        let samples = vec![sample(10.0, 30.0, 4000), sample(15.0, 28.0, 4000), sample(60.0, 60.0, 10), sample(115.0, 26.0, 4000), sample(120.0, 24.0, 4000)];
+        let s = Summary { samples, hitches: vec![(12.0, 80.0), (70.0, 900.0), (117.0, 300.0), (400.0, 50.0)], ..Summary::default() };
+        assert_eq!(s.world_line(), [(0.0, 30.0), (5.0, 28.0), (35.0, 26.0), (40.0, 24.0)]);
+        assert_eq!(s.world_hitches(), [(2.0, 80.0), (37.0, 300.0)]);
+    }
+
+    #[test]
+    fn the_points_drawn_are_the_upscalers() {
+        let log = "2026-12-24T01:15:16.9Z  INFO larp_gpu::fsr: FSR: the title's upscaler context made flags=0x29 max_render=1280x720 max_upscale=1920x1080 headers=\"4.1.1\"\n";
+        assert_eq!(parse(log).drawn, Some(("1280x720".to_owned(), "1920x1080".to_owned())));
+        assert_eq!(parse("x max_render=C:\\x max_upscale=1920x1080\n").drawn, None);
+    }
+
+    #[test]
     fn reads_frame_lines_and_hitches() {
         let log = "\u{1b}[2m2026-12-18T00:24:00.044677Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m larp_gpu::host: 46.7 fps, 21.4 ms/frame (0.4 ms preparing), 1 draws/frame; the card about 13% busy\n\
                    2026-12-18T00:25:58.000000Z  INFO larp_gpu::host: 22.8 fps, 43.8 ms/frame (7.8 ms preparing: copies), 7210 draws/frame; dropped; the card about 91% busy\n\
@@ -246,6 +315,7 @@ mod tests {
         assert_eq!(s.hitches[0].1, 80.0);
         assert!((s.hitches[0].0 - 470.96).abs() < 0.1);
         assert_eq!(s.memory, Some((6547, 7127)));
+        assert_eq!((s.line(48), s.line(0)), (vec![22.8], vec![]));
         let st = raio_x_stages(s.raio_x_cpu.as_deref().unwrap());
         assert_eq!(st, vec![("steps (copies, refreshes, fills)".to_owned(), 6.1), ("flushes".to_owned(), 2.0)]);
     }

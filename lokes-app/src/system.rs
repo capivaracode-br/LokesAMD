@@ -17,8 +17,6 @@ pub struct Pc {
     pub vram_mb: u64,
     pub ram_gb: u64,
     pub threads: usize,
-    /// The local time's offset from UTC, minutes (Brazil's -3 h is -180).
-    pub utc_offset: i64,
 }
 
 impl Pc {
@@ -79,7 +77,6 @@ Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object {
   if ($m) { "gpu|$($_.DriverDesc)|$m" }
 }
 "ram|$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
-"utc|$([int][TimeZoneInfo]::Local.GetUtcOffset([datetime]::Now).TotalMinutes)"
 "#;
 
 /// Reads the PC script's lines.
@@ -96,11 +93,54 @@ pub fn parse_pc(text: &str, threads: usize) -> Option<Pc> {
                 }
             }
             ["ram", bytes] => pc.ram_gb = (bytes.trim().parse::<u64>().unwrap_or(0) as f64 / (1u64 << 30) as f64).round() as u64,
-            ["utc", min] => pc.utc_offset = min.trim().parse().unwrap_or(0),
             _ => {}
         }
     }
     (pc.vram_mb > 0).then_some(pc)
+}
+
+/// The PC's own time: year, month, weekday, day, hour, minute, second, thousandths.
+#[cfg(windows)]
+fn local_time() -> [u16; 8] {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut [u16; 8]);
+    }
+    let mut t = [0; 8];
+    // SAFETY: a SYSTEMTIME is these eight 16-bit numbers, and nothing else is written.
+    unsafe { GetLocalTime(&mut t) };
+    t
+}
+
+/// (Where this is tested, Brazil's time.)
+#[cfg(not(windows))]
+fn local_time() -> [u16; 8] {
+    let t = utc_seconds() - 3 * 3600;
+    let (y, m, d) = crate::manage::civil(t.div_euclid(86_400));
+    let s = t.rem_euclid(86_400);
+    [y as u16, m as u16, 0, d as u16, (s / 3600) as u16, (s / 60 % 60) as u16, (s % 60) as u16, 0]
+}
+
+fn utc_seconds() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The PC's time as seconds since 1970 began there.
+pub fn local_seconds() -> i64 {
+    let [y, m, _, d, h, min, s, _] = local_time().map(i64::from);
+    crate::manage::days(y, m, d) * 86_400 + h * 3600 + min * 60 + s
+}
+
+/// How far the PC's time is from UTC, in minutes (Brazil's -3 h is -180).
+pub fn utc_offset() -> i64 {
+    // (To the quarter of an hour: the two clocks are not read at once.)
+    ((local_seconds() - utc_seconds()) as f64 / 900.0).round() as i64 * 15
+}
+
+/// The hour it is here, 0 to 24, and the days since 2000 began.
+pub fn hour_and_day() -> (f32, i64) {
+    let t = local_seconds();
+    (t.rem_euclid(86_400) as f32 / 3600.0, t.div_euclid(86_400) - 10_957)
 }
 
 /// The first of Windows' own notes after a time that says how the PC went off: 41, on again with no shutdown before;
@@ -239,7 +279,7 @@ mod tests {
 
     #[test]
     fn recommends_by_vram() {
-        let pc = |gb: u64, gpu: &str| Pc { gpu: gpu.into(), vram_mb: gb * 1024, ram_gb: 16, threads: 12, utc_offset: 0 };
+        let pc = |gb: u64, gpu: &str| Pc { gpu: gpu.into(), vram_mb: gb * 1024, ram_gb: 16, threads: 12 };
         let r = recommend(&pc(8, "AMD Radeon RX 7600"));
         assert!(r.series_s);
         assert_eq!(r.preset, "Equilibrado");
