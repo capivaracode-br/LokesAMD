@@ -30,7 +30,7 @@ $opt = @{
     wave_lanes = 'default'; antilag2 = 'off'; gpu_debug = 'off'; dstorage_workers = 'auto'
     dstorage_staging_mb = 'default'; pipeline_workers = 'default'; async_compute = 'off'
     fsr_fg_version = 'default'; audio_gain = 'default'; audio_convolve = 'on'
-    upscaler_mode = 'auto'; frame_generation = 'auto'; frame_generator = 'auto'; texture_detail = 'auto'; fsr_versao = 'auto'
+    upscaler_mode = 'auto'; frame_generation = 'auto'; frame_generator = 'auto'; texture_detail = 'auto'
     coherent_views = 'off'; alias_reuse = 'on'; stream_loan = 'on'; perfil_grafico = 'auto'; audio_thread = 'on'; frame_generation_min = 'off'; nitidez = 'on'; nitidez_vetores = 'normal'; ritmo = 'on'; vrs = 'off'; turbo = 'off'; resolucao_dinamica = 'off'; raio_x = 'off'; chuva = 'off'; anisotropia = 'jogo'
     trainer = 'on'; diagnostico = 'off'; log_memoria = 'off'
 }
@@ -62,7 +62,6 @@ Check 'fsr_fg_version' 'default|3\.1|4\.0|[34]\.[0-9]+\.[0-9]+' 'default, 3.1, 4
 Check 'audio_gain' 'default|[0-4](\.[0-9]+)?' 'default or a number from 0 to 4 (as 0.7)'
 Check 'audio_convolve' 'off|on' 'off or on'
 Check 'upscaler_mode' 'auto|menu|native|ultra_quality|quality|balanced|performance|ultra_performance' 'auto, menu, native, ultra_quality, quality, balanced, performance or ultra_performance'
-Check 'fsr_versao' 'auto|3\.1' 'auto or 3.1'
 Check 'frame_generation' 'auto|menu|off|2x|3x|4x|5x|6x' 'auto, menu, off, 2x, 3x, 4x, 5x or 6x'
 Check 'frame_generator' 'auto|fsr|mvfg' 'auto, fsr or mvfg'
 Check 'texture_detail' 'auto|menu|full|1|2' 'auto, menu, full, 1 or 2 (levels down)'
@@ -166,9 +165,6 @@ if ($opt['resolution'] -ne 'default') { $env:LARP_RESOLUTION = $opt['resolution'
 if ($opt['antilag2'] -eq 'on') { $env:LARP_ANTILAG2 = '1' }
 $scale = @{ native = '1'; ultra_quality = '0.77'; quality = '0.6667'; balanced = '0.58'; performance = '0.5'; ultra_performance = '0.3334' }
 if ($opt['upscaler_mode'] -ne 'menu') { $env:LARP_UPSCALER_SCALE = $scale[$opt['upscaler_mode']] }
-# fsr_versao: auto deixa o runtime da AMD escolher (FSR 4 em RX 7000/9000, 3.1 nas outras); 3.1 forca o antigo, sem
-# rede neural. O log diz qual rodou: runs="...".
-if ($opt['fsr_versao'] -ne 'auto') { $env:LARP_FSR_VERSION = $opt['fsr_versao'] }
 if ($opt['frame_generation'] -ne 'menu') { $env:LARP_FRAME_GENERATION = $opt['frame_generation'] }
 # frame_generator: o FSR da AMD gera 1 quadro (2x); 3x a 6x so o MVFG, o gerador do proprio larp (roda em qualquer
 # placa, sem runtime da AMD nem da NVIDIA). auto: FSR em 2x, MVFG acima.
