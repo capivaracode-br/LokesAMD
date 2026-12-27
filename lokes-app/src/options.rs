@@ -73,6 +73,7 @@ pub const GROUPS: &[Group] = &[
         title: "Imagem",
         specs: &[
             Spec { key: "upscaler_mode", label: "Modo do upscaler", help: "Menu do jogo deixa o F10 decidir.", kind: Kind::Choice(&["auto", "menu", "native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"]), default: "auto" },
+            Spec { key: "fsr_versao", label: "Versão do FSR", help: "Auto: a mais nova que a placa aceita. 3.1 costuma pesar menos que o 4, com imagem menos firme.", kind: Kind::Choice(&["auto", "3.1"]), default: "auto" },
             Spec { key: "frame_generation", label: "Geração de quadros", help: "Desligado mostra só quadros reais; 2x usa o FSR; 3x e 4x usam o MVFG. Mais que a taxa do monitor não aparece.", kind: Kind::Choice(&["auto", "menu", "off", "2x", "3x", "4x"]), default: "auto" },
             Spec { key: "frame_generator", label: "Gerador de quadros", help: "FSR: o da AMD, só 2x. MVFG: o do larp, até 6x em qualquer placa. Auto: FSR em 2x, MVFG acima.", kind: Kind::Choice(&["auto", "fsr", "mvfg"]), default: "auto" },
             Spec { key: "frame_generation_min", label: "FG só abaixo de", help: "Liga a geração de quadros só quando o fps cai abaixo deste número.", kind: Kind::Choice(&["off", "20", "25", "30"]), default: "off" },
@@ -131,6 +132,7 @@ pub fn more(key: &str) -> &'static str {
         "chuva" => "Nesta versão do jogo os pingos quase não aparecem. Ligado, a chuva volta a cair no mundo aberto. Missões e cenas ficam com o clima delas.",
         "raio_x" => "Serve para descobrir o que pesa no teu PC. O resultado aparece em Partidas, nos detalhes técnicos.",
         "upscaler_mode" => "A placa desenha a cena menor e o FSR completa a imagem até o tamanho da tela. Quanto menor o quadro de dentro, mais fps e menos detalhe.",
+        "fsr_versao" => "As RX 7000 e 9000 usam o FSR 4, que completa a imagem com uma rede neural. O 3.1 faz sem ela. Jogue o mesmo lugar com cada um e compare em Partidas.",
         "frame_generation" => "Entre dois quadros reais a placa inventa outros. A imagem fica fluida, mas o controle continua no ritmo dos reais: abaixo de uns 30 fps reais, a resposta piora.",
         "frame_generator" => "O FSR põe um quadro entre dois reais. O MVFG põe até cinco e roda em qualquer placa.",
         "frame_generation_min" => "Com pouco fps os quadros gerados borram e o chão perto da câmera treme. Abaixo deste número o gerador se desliga sozinho, e volta 6 fps acima.",
@@ -338,7 +340,7 @@ mod tests {
     #[test]
     fn every_key_is_one_launch_ps1_knows() {
         let known = "frame_rate stream_budget wave_lanes kept_mips_mb resolution antilag2 fsr_fg_version audio_gain \
-                     audio_convolve upscaler_mode frame_generation frame_generator texture_detail coherent_views alias_reuse stream_loan \
+                     audio_convolve upscaler_mode fsr_versao frame_generation frame_generator texture_detail coherent_views alias_reuse stream_loan \
                      audio_thread nitidez ritmo nitidez_vetores vrs turbo resolucao_dinamica raio_x chuva frame_generation_min \
                      perfil_grafico anisotropia trainer gpu_debug dstorage_workers dstorage_staging_mb pipeline_workers async_compute \
                      diagnostico log_memoria";
